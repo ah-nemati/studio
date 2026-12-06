@@ -482,7 +482,13 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
     interactive,
   } = params;
 
-  ctx.clearRect(0, 0, width, height);
+  const scaleX = ctx.canvas.width / width;
+  const scaleY = ctx.canvas.height / height;
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.scale(scaleX, scaleY);
 
   // 1. Background image (cover-fit + Ken Burns + blur + dim overlay)
   drawBackground(ctx, width, height, currentTime, backgroundImage, backgroundConfig);
@@ -536,6 +542,8 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
   if (interactive?.showCenterSnapGuide) {
     drawCenterSnapGuide(ctx, width, height);
   }
+
+  ctx.restore();
 
   return { bounds };
 }

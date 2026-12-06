@@ -10,7 +10,7 @@ A production-ready dark-mode studio web application for creating synced dual-lan
 - **Dual-Track Timed Subtitle Parser:** Supports `.srt`, `.vtt`, and `.lrc` via file upload or live multi-line editing for **Track 1 (Original Lyrics)** and **Track 2 (Persian Translation)**, with strict silent-gap hiding, 150ms fade transitions, and enforced Persian RTL direction (`ctx.direction = "rtl"` + Unicode RLM `\u200F`).
 - **Direct Canvas Manipulation:** Click and drag either lyric box anywhere on the canvas with vertical center-snap alignment guides and one-click position reset.
 - **Independent Typography & Box Styling:** Separate collapsible style controls for Original Lyrics and Persian Translation (`Vazirmatn`, `Inter`, `Montserrat`, `Playfair Display`), font sizes/weights, text color, shadow/outline, background box color/opacity, padding, and border radius.
-- **Synced 30 FPS Video Export:** Captures `canvas.captureStream(30)` combined with Web Audio API `MediaStreamAudioDestinationNode` via `MediaRecorder` (`MP4` when supported, `WebM VP9/Opus` fallback) with real-time progress, elapsed/remaining timers, cancel support, and automatic file download.
+- **Synced Multi-Quality & Trimmed Video Export:** Choose from `480p`, `720p HD`, `1080p Full HD`, or `2K (1440p)` at `30` or `60 FPS`, and trim/cut any segment directly on the timeline (with cut preview) or inside the export sheet. Captures `canvas.captureStream(fps)` combined with Web Audio API `MediaStreamAudioDestinationNode` via `MediaRecorder` (`MP4` when supported, `WebM VP9/Opus` fallback) with real-time progress, elapsed/remaining timers, cancel support, and automatic file download.
 
 ## Development
 

@@ -1,12 +1,18 @@
 import type {
   AspectRatioKey,
   BackgroundConfig,
+  ExportFps,
   ExportProgress,
+  ExportQualityKey,
   SubtitleCue,
   TrackPositions,
   TrackStyle,
 } from '../types/studio';
-import { ASPECT_RATIOS } from '../types/studio';
+import {
+  ASPECT_RATIOS,
+  EXPORT_QUALITIES,
+  getExportDimensions,
+} from '../types/studio';
 import { renderStudioFrame } from './canvasRenderer';
 
 export interface VideoExportOptions {
@@ -17,6 +23,12 @@ export interface VideoExportOptions {
     mediaStreamDestination: MediaStreamAudioDestinationNode;
   }>;
   aspectRatio: AspectRatioKey;
+  quality: ExportQualityKey;
+  fps: ExportFps;
+  /** Trim start in seconds (defaults to 0) */
+  trimStart: number;
+  /** Trim end in seconds (defaults to audio duration) */
+  trimEnd: number;
   backgroundImage: HTMLImageElement | null;
   backgroundConfig: BackgroundConfig;
   originalCues: SubtitleCue[];
@@ -59,18 +71,32 @@ export function selectSupportedRecorderFormat(): {
   return { mimeType: 'video/webm', ext: 'webm' };
 }
 
+function formatFilenameTimestamp(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(mins).padStart(2, '0')}m${String(rem).padStart(2, '0')}s`;
+}
+
 function buildExportFileName(
   audioFileName: string,
   aspectRatio: AspectRatioKey,
+  quality: ExportQualityKey,
   ext: 'mp4' | 'webm',
+  isTrimmed: boolean,
+  clipStart: number,
+  clipEnd: number,
 ): string {
   const base = audioFileName
     .replace(/\.[^.]+$/, '')
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
+    .slice(0, 42);
   const ratioTag = aspectRatio.replace(':', 'x');
-  return `${base || 'lyric-video'}-${ratioTag}.${ext}`;
+  const cutTag = isTrimmed
+    ? `-cut-${formatFilenameTimestamp(clipStart)}-${formatFilenameTimestamp(clipEnd)}`
+    : '';
+  return `${base || 'lyric-video'}-${ratioTag}-${quality}${cutTag}.${ext}`;
 }
 
 function triggerFileDownload(url: string, fileName: string): void {
@@ -85,9 +111,9 @@ function triggerFileDownload(url: string, fileName: string): void {
   }, 1000);
 }
 
-function seekAudioToZero(audio: HTMLAudioElement): Promise<void> {
+function seekAudioTo(audio: HTMLAudioElement, targetSec: number): Promise<void> {
   return new Promise((resolve) => {
-    if (Math.abs(audio.currentTime) < 0.01) {
+    if (Math.abs(audio.currentTime - targetSec) < 0.015) {
       resolve();
       return;
     }
@@ -101,15 +127,15 @@ function seekAudioToZero(audio: HTMLAudioElement): Promise<void> {
     };
 
     audio.addEventListener('seeked', finish, { once: true });
-    audio.currentTime = 0;
-    // Safety timeout in case seeked already fired synchronously
-    setTimeout(finish, 400);
+    audio.currentTime = targetSec;
+    setTimeout(finish, 500);
   });
 }
 
 /**
- * Exports the full synced lyric video from 00:00 to the end at 30 FPS by combining
- * canvas.captureStream(30) with Web Audio API's MediaStreamAudioDestinationNode inside MediaRecorder.
+ * Exports either the full song or a selected trimmed range [trimStart, trimEnd]
+ * at the chosen quality (480p, 720p, 1080p, 2K) and frame rate (30/60 FPS) by
+ * combining canvas.captureStream(fps) with Web Audio API's MediaStreamAudioDestinationNode.
  */
 export function startVideoExport(options: VideoExportOptions): VideoExportController {
   let isCancelled = false;
@@ -124,6 +150,10 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     audioElement,
     ensureAudioGraphReady,
     aspectRatio,
+    quality,
+    fps,
+    trimStart,
+    trimEnd,
     backgroundImage,
     backgroundConfig,
     originalCues,
@@ -136,8 +166,33 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
   } = options;
 
   const format = selectSupportedRecorderFormat();
-  const fileName = buildExportFileName(audioFileName, aspectRatio, format.ext);
-  const dims = ASPECT_RATIOS[aspectRatio];
+  const refDims = ASPECT_RATIOS[aspectRatio];
+  const outDims = getExportDimensions(aspectRatio, quality);
+  const qualityCfg = EXPORT_QUALITIES[quality];
+
+  const rawDuration = Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
+  const clipStart = Math.max(0, Math.min(Math.max(0, rawDuration - 0.5), trimStart));
+  const clipEnd = Math.max(
+    Math.min(rawDuration, clipStart + 0.5),
+    Math.min(rawDuration, trimEnd > 0 ? trimEnd : rawDuration),
+  );
+  const clipDuration = Math.max(0, clipEnd - clipStart);
+  const isTrimmed = clipStart > 0.05 || (rawDuration > 0 && rawDuration - clipEnd > 0.05);
+
+  const fileName = buildExportFileName(
+    audioFileName,
+    aspectRatio,
+    quality,
+    format.ext,
+    isTrimmed,
+    clipStart,
+    clipEnd,
+  );
+
+  const restoreCanvasResolution = () => {
+    if (canvas.width !== refDims.width) canvas.width = refDims.width;
+    if (canvas.height !== refDims.height) canvas.height = refDims.height;
+  };
 
   const stopLoopsAndStreams = () => {
     if (rafId !== null) {
@@ -158,6 +213,23 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     }
   };
 
+  const makeProgress = (
+    partial: Omit<
+      ExportProgress,
+      'clipStart' | 'clipEnd' | 'width' | 'height' | 'fps' | 'quality' | 'fileExtension' | 'fileName'
+    >,
+  ): ExportProgress => ({
+    ...partial,
+    clipStart,
+    clipEnd,
+    width: outDims.width,
+    height: outDims.height,
+    fps,
+    quality,
+    fileExtension: format.ext,
+    fileName,
+  });
+
   const cancel = () => {
     if (isCancelled) return;
     isCancelled = true;
@@ -172,56 +244,59 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       }
     }
 
-    onProgress({
-      status: 'cancelled',
-      percent: 0,
-      currentTime: 0,
-      totalDuration: Number.isFinite(audioElement.duration) ? audioElement.duration : 0,
-      elapsedMs: 0,
-      remainingMs: null,
-      mimeType: format.mimeType,
-      fileExtension: format.ext,
-      downloadUrl: null,
-      fileName,
-      fileSizeBytes: null,
-      errorMessage: null,
-    });
-  };
+    restoreCanvasResolution();
 
-  const promise = (async () => {
-    const totalDuration = audioElement.duration;
-    if (!Number.isFinite(totalDuration) || totalDuration <= 0) {
-      onProgress({
-        status: 'error',
+    onProgress(
+      makeProgress({
+        status: 'cancelled',
         percent: 0,
-        currentTime: 0,
-        totalDuration: 0,
+        currentTime: clipStart,
+        totalDuration: clipDuration,
         elapsedMs: 0,
         remainingMs: null,
         mimeType: format.mimeType,
-        fileExtension: format.ext,
         downloadUrl: null,
-        fileName,
         fileSizeBytes: null,
-        errorMessage: 'Please upload or load an audio track before exporting.',
-      });
+        errorMessage: null,
+      }),
+    );
+  };
+
+  const promise = (async () => {
+    if (!Number.isFinite(rawDuration) || rawDuration <= 0 || clipDuration < 0.25) {
+      onProgress(
+        makeProgress({
+          status: 'error',
+          percent: 0,
+          currentTime: 0,
+          totalDuration: 0,
+          elapsedMs: 0,
+          remainingMs: null,
+          mimeType: format.mimeType,
+          downloadUrl: null,
+          fileSizeBytes: null,
+          errorMessage: 'Please upload an audio track and select a valid clip range.',
+        }),
+      );
       return;
     }
 
-    onProgress({
-      status: 'preparing',
-      percent: 0,
-      currentTime: 0,
-      totalDuration,
-      elapsedMs: 0,
-      remainingMs: totalDuration * 1000,
-      mimeType: format.mimeType,
-      fileExtension: format.ext,
-      downloadUrl: null,
-      fileName,
-      fileSizeBytes: null,
-      errorMessage: null,
-    });
+    onProgress(
+      makeProgress({
+        status: 'preparing',
+        percent: 0,
+        currentTime: clipStart,
+        totalDuration: clipDuration,
+        elapsedMs: 0,
+        remainingMs: clipDuration * 1000,
+        mimeType: format.mimeType,
+        downloadUrl: null,
+        fileSizeBytes: null,
+        errorMessage: null,
+      }),
+    );
+
+    const wasLooping = audioElement.loop;
 
     try {
       const ctx = canvas.getContext('2d');
@@ -229,7 +304,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         throw new Error('Could not acquire 2D canvas rendering context.');
       }
 
-      // Ensure fonts are fully loaded before capturing frames
       if (document.fonts && document.fonts.ready) {
         await document.fonts.ready;
       }
@@ -239,26 +313,26 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
       if (isCancelled) return;
 
-      // Ensure canvas matches internal resolution and reset audio to 00:00
-      if (canvas.width !== dims.width) canvas.width = dims.width;
-      if (canvas.height !== dims.height) canvas.height = dims.height;
+      // Set canvas backing store to the exact target export resolution (e.g. 480p / 720p / 1080p / 2K)
+      canvas.width = outDims.width;
+      canvas.height = outDims.height;
 
-      const wasLooping = audioElement.loop;
       audioElement.pause();
       audioElement.loop = false;
-      await seekAudioToZero(audioElement);
+      await seekAudioTo(audioElement, clipStart);
 
       if (isCancelled) {
         audioElement.loop = wasLooping;
+        restoreCanvasResolution();
         return;
       }
 
-      // Paint initial frame at t = 0 so stream immediately has crisp video data
+      // Paint crisp opening frame at exact clipStart before stream capture starts
       renderStudioFrame({
         ctx,
-        width: dims.width,
-        height: dims.height,
-        currentTime: 0,
+        width: refDims.width,
+        height: refDims.height,
+        currentTime: clipStart,
         backgroundImage,
         backgroundConfig,
         originalCues,
@@ -269,7 +343,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         frequencyData: freqBuffer,
       });
 
-      const canvasStream = canvas.captureStream(30);
+      const canvasStream = canvas.captureStream(fps);
       activeCanvasStream = canvasStream;
 
       const combinedStream = new MediaStream([
@@ -278,9 +352,10 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       ]);
 
       const chunks: BlobPart[] = [];
+      const fpsBoost = fps === 60 ? 1.35 : 1;
       const recorderOptions: MediaRecorderOptions = {
-        videoBitsPerSecond: 8_000_000,
-        audioBitsPerSecond: 192_000,
+        videoBitsPerSecond: Math.round(qualityCfg.videoBitsPerSecond * fpsBoost),
+        audioBitsPerSecond: qualityCfg.audioBitsPerSecond,
       };
       if (MediaRecorder.isTypeSupported(format.mimeType)) {
         recorderOptions.mimeType = format.mimeType;
@@ -297,7 +372,9 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         };
 
         recorder.onerror = (event) => {
-          reject(new Error(`Recording error: ${(event as ErrorEvent).message || 'MediaRecorder failed'}`));
+          reject(
+            new Error(`Recording error: ${(event as ErrorEvent).message || 'MediaRecorder failed'}`),
+          );
         };
 
         recorder.onstop = () => {
@@ -316,20 +393,20 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         audioElement.pause();
         audioElement.loop = wasLooping;
 
-        onProgress({
-          status: 'finalizing',
-          percent: 99,
-          currentTime: totalDuration,
-          totalDuration,
-          elapsedMs: performance.now() - startWallMs,
-          remainingMs: 0,
-          mimeType: recorder.mimeType || format.mimeType,
-          fileExtension: format.ext,
-          downloadUrl: null,
-          fileName,
-          fileSizeBytes: null,
-          errorMessage: null,
-        });
+        onProgress(
+          makeProgress({
+            status: 'finalizing',
+            percent: 99,
+            currentTime: clipEnd,
+            totalDuration: clipDuration,
+            elapsedMs: performance.now() - startWallMs,
+            remainingMs: 0,
+            mimeType: recorder.mimeType || format.mimeType,
+            downloadUrl: null,
+            fileSizeBytes: null,
+            errorMessage: null,
+          }),
+        );
 
         if (recorder.state !== 'inactive') {
           recorder.stop();
@@ -337,13 +414,12 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       };
 
       const handleEnded = () => {
-        // Paint one final frame at exact totalDuration
         analyser.getByteFrequencyData(freqBuffer);
         renderStudioFrame({
           ctx,
-          width: dims.width,
-          height: dims.height,
-          currentTime: totalDuration,
+          width: refDims.width,
+          height: refDims.height,
+          currentTime: clipEnd,
           backgroundImage,
           backgroundConfig,
           originalCues,
@@ -366,14 +442,15 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       const paintFrame = () => {
         if (isCancelled || exportCompleted) return;
 
-        const nowTime = Math.min(totalDuration, audioElement.currentTime);
+        const rawNow = audioElement.currentTime;
+        const clampedNow = Math.max(clipStart, Math.min(clipEnd, rawNow));
         analyser.getByteFrequencyData(freqBuffer);
 
         renderStudioFrame({
           ctx,
-          width: dims.width,
-          height: dims.height,
-          currentTime: nowTime,
+          width: refDims.width,
+          height: refDims.height,
+          currentTime: clampedNow,
           backgroundImage,
           backgroundConfig,
           originalCues,
@@ -388,26 +465,27 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         if (wallNow - lastProgressEmitMs >= 100) {
           lastProgressEmitMs = wallNow;
           const elapsedMs = wallNow - startWallMs;
-          const ratio = Math.max(0, Math.min(1, nowTime / totalDuration));
-          const remainingMs = Math.max(0, (totalDuration - nowTime) * 1000);
+          const clipElapsedSec = Math.max(0, clampedNow - clipStart);
+          const ratio = Math.max(0, Math.min(1, clipElapsedSec / clipDuration));
+          const remainingMs = Math.max(0, (clipEnd - clampedNow) * 1000);
 
-          onProgress({
-            status: 'rendering',
-            percent: Math.min(99, Math.round(ratio * 100)),
-            currentTime: nowTime,
-            totalDuration,
-            elapsedMs,
-            remainingMs,
-            mimeType: recorder.mimeType || format.mimeType,
-            fileExtension: format.ext,
-            downloadUrl: null,
-            fileName,
-            fileSizeBytes: null,
-            errorMessage: null,
-          });
+          onProgress(
+            makeProgress({
+              status: 'rendering',
+              percent: Math.min(99, Math.round(ratio * 100)),
+              currentTime: clampedNow,
+              totalDuration: clipDuration,
+              elapsedMs,
+              remainingMs,
+              mimeType: recorder.mimeType || format.mimeType,
+              downloadUrl: null,
+              fileSizeBytes: null,
+              errorMessage: null,
+            }),
+          );
         }
 
-        if (audioElement.ended || nowTime >= totalDuration - 0.02) {
+        if (audioElement.ended || rawNow >= clipEnd - 0.015) {
           finishRecording();
         }
       };
@@ -418,55 +496,56 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         rafId = requestAnimationFrame(rafLoop);
       };
 
-      // Start recorder + audio playback synchronized from 00:00
       recorder.start(250);
       await audioElement.play();
 
       rafId = requestAnimationFrame(rafLoop);
-      // 30 FPS fallback timer keeps frames updating even if tab temporarily loses rAF cadence
-      fallbackIntervalId = window.setInterval(paintFrame, 33);
+      fallbackIntervalId = window.setInterval(paintFrame, Math.round(1000 / fps));
 
       const blob = await recordingFinished;
+      restoreCanvasResolution();
       if (isCancelled) return;
 
       const downloadUrl = URL.createObjectURL(blob);
       triggerFileDownload(downloadUrl, fileName);
 
-      onProgress({
-        status: 'completed',
-        percent: 100,
-        currentTime: totalDuration,
-        totalDuration,
-        elapsedMs: performance.now() - startWallMs,
-        remainingMs: 0,
-        mimeType: blob.type || format.mimeType,
-        fileExtension: format.ext,
-        downloadUrl,
-        fileName,
-        fileSizeBytes: blob.size,
-        errorMessage: null,
-      });
+      onProgress(
+        makeProgress({
+          status: 'completed',
+          percent: 100,
+          currentTime: clipEnd,
+          totalDuration: clipDuration,
+          elapsedMs: performance.now() - startWallMs,
+          remainingMs: 0,
+          mimeType: blob.type || format.mimeType,
+          downloadUrl,
+          fileSizeBytes: blob.size,
+          errorMessage: null,
+        }),
+      );
     } catch (err) {
       stopLoopsAndStreams();
       audioElement.pause();
+      audioElement.loop = wasLooping;
+      restoreCanvasResolution();
       if (isCancelled) return;
 
       const message =
         err instanceof Error ? err.message : 'An unexpected error occurred during video export.';
-      onProgress({
-        status: 'error',
-        percent: 0,
-        currentTime: 0,
-        totalDuration: Number.isFinite(audioElement.duration) ? audioElement.duration : 0,
-        elapsedMs: 0,
-        remainingMs: null,
-        mimeType: format.mimeType,
-        fileExtension: format.ext,
-        downloadUrl: null,
-        fileName,
-        fileSizeBytes: null,
-        errorMessage: message,
-      });
+      onProgress(
+        makeProgress({
+          status: 'error',
+          percent: 0,
+          currentTime: clipStart,
+          totalDuration: clipDuration,
+          elapsedMs: 0,
+          remainingMs: null,
+          mimeType: format.mimeType,
+          downloadUrl: null,
+          fileSizeBytes: null,
+          errorMessage: message,
+        }),
+      );
     }
   })();
 

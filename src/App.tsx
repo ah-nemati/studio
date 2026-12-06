@@ -21,17 +21,21 @@ import type {
   BackgroundConfig,
   BoxPosition,
   ExportProgress,
+  ExportSettings,
   MediaFileInfo,
   TrackKey,
   TrackPositions,
   TrackStyle,
+  TrimRange,
 } from './types/studio';
 import {
   ASPECT_RATIOS,
   DEFAULT_BACKGROUND_CONFIG,
+  DEFAULT_EXPORT_SETTINGS,
   DEFAULT_ORIGINAL_STYLE,
   DEFAULT_POSITIONS,
   DEFAULT_TRANSLATION_STYLE,
+  EXPORT_QUALITIES,
 } from './types/studio';
 import {
   createDemoAudioBlob,
@@ -49,6 +53,12 @@ const INITIAL_EXPORT_PROGRESS: ExportProgress = {
   percent: 0,
   currentTime: 0,
   totalDuration: 0,
+  clipStart: 0,
+  clipEnd: 0,
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  quality: '1080p',
   elapsedMs: 0,
   remainingMs: null,
   mimeType: 'video/mp4',
@@ -91,6 +101,11 @@ export function App() {
   const [translationStyle, setTranslationStyle] = useState<TrackStyle>(DEFAULT_TRANSLATION_STYLE);
   const [positions, setPositions] = useState<TrackPositions>(DEFAULT_POSITIONS);
 
+  const [trimRange, setTrimRange] = useState<TrimRange>({ start: 0, end: 0 });
+  const [isTrimOpen, setIsTrimOpen] = useState(false);
+  const [isPreviewingCut, setIsPreviewingCut] = useState(false);
+
+  const [exportSettings, setExportSettings] = useState<ExportSettings>(DEFAULT_EXPORT_SETTINGS);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress>(INITIAL_EXPORT_PROGRESS);
 
@@ -108,6 +123,36 @@ export function App() {
     () => parseSubtitles(translationRaw, translationHint, audioEngine.duration || undefined),
     [translationRaw, translationHint, audioEngine.duration],
   );
+
+  // Automatically reset trim bounds when a new audio track duration loads
+  useEffect(() => {
+    if (audioEngine.duration > 0) {
+      setTrimRange({ start: 0, end: audioEngine.duration });
+      setExportSettings((prev) => ({ ...prev, useTrim: false }));
+      setIsPreviewingCut(false);
+    }
+  }, [audioEngine.duration, audioEngine.audioInfo?.name]);
+
+  // Stop cut preview automatically when playhead reaches trim end
+  useEffect(() => {
+    if (!isPreviewingCut) return;
+    if (!audioEngine.isPlaying) {
+      setIsPreviewingCut(false);
+      return;
+    }
+    if (audioEngine.currentTime >= trimRange.end - 0.03) {
+      audioEngine.pause();
+      audioEngine.seek(trimRange.end);
+      setIsPreviewingCut(false);
+    }
+  }, [
+    isPreviewingCut,
+    audioEngine.isPlaying,
+    audioEngine.currentTime,
+    audioEngine.pause,
+    audioEngine.seek,
+    trimRange.end,
+  ]);
 
   const loadImageFromSrc = useCallback(
     (src: string, info: MediaFileInfo, isObjectUrl: boolean) => {
@@ -197,6 +242,7 @@ export function App() {
         return;
       }
       event.preventDefault();
+      setIsPreviewingCut(false);
       void audioEngine.togglePlayPause();
     };
 
@@ -241,6 +287,57 @@ export function App() {
     setPositions(DEFAULT_POSITIONS);
   }, []);
 
+  const handleTrimRangeChange = useCallback(
+    (next: TrimRange) => {
+      setTrimRange(next);
+      const dur = audioEngine.duration;
+      const isCustom = dur > 0 && (next.start > 0.05 || dur - next.end > 0.05);
+      setExportSettings((prev) => ({ ...prev, useTrim: isCustom }));
+    },
+    [audioEngine.duration],
+  );
+
+  const handleResetTrim = useCallback(() => {
+    setTrimRange({ start: 0, end: audioEngine.duration });
+    setExportSettings((prev) => ({ ...prev, useTrim: false }));
+    setIsPreviewingCut(false);
+  }, [audioEngine.duration]);
+
+  const handlePreviewCut = useCallback(async () => {
+    const audioEl = audioEngine.audioRef.current;
+    if (!audioEl || audioEngine.duration <= 0) return;
+    await audioEngine.ensureAudioGraphReady();
+    audioEngine.seek(trimRange.start);
+    setIsPreviewingCut(true);
+    await audioEl.play();
+  }, [audioEngine, trimRange.start]);
+
+  const handleStopPreviewCut = useCallback(() => {
+    setIsPreviewingCut(false);
+    audioEngine.pause();
+  }, [audioEngine]);
+
+  const handleOpenExportSettings = useCallback(() => {
+    if (isExporting) return;
+    audioEngine.pause();
+    setIsPreviewingCut(false);
+
+    const dur = audioEngine.duration;
+    const hasCustomTrim =
+      dur > 0 && (trimRange.start > 0.05 || dur - (trimRange.end || dur) > 0.05);
+
+    setExportSettings((prev) => ({
+      ...prev,
+      useTrim: hasCustomTrim ? true : prev.useTrim,
+    }));
+    setExportProgress({
+      ...INITIAL_EXPORT_PROGRESS,
+      status: 'configure',
+      totalDuration: dur,
+    });
+    setIsExportModalOpen(true);
+  }, [audioEngine, isExporting, trimRange.end, trimRange.start]);
+
   const handleStartExport = useCallback(() => {
     const canvas = canvasRef.current;
     const audioEl = audioEngine.audioRef.current;
@@ -251,13 +348,19 @@ export function App() {
       exportDownloadUrlRef.current = null;
     }
 
-    setIsExportModalOpen(true);
+    const dur = audioEngine.duration;
+    const startSec = exportSettings.useTrim ? trimRange.start : 0;
+    const endSec = exportSettings.useTrim ? trimRange.end || dur : dur;
 
     const controller = startVideoExport({
       canvas,
       audioElement: audioEl,
       ensureAudioGraphReady: audioEngine.ensureAudioGraphReady,
       aspectRatio,
+      quality: exportSettings.quality,
+      fps: exportSettings.fps,
+      trimStart: startSec,
+      trimEnd: endSec,
       backgroundImage,
       backgroundConfig,
       originalCues: originalParsed.cues,
@@ -277,9 +380,15 @@ export function App() {
     exportControllerRef.current = controller;
   }, [
     audioEngine.audioRef,
+    audioEngine.duration,
     audioEngine.ensureAudioGraphReady,
     audioEngine.audioInfo?.name,
     aspectRatio,
+    exportSettings.fps,
+    exportSettings.quality,
+    exportSettings.useTrim,
+    trimRange.start,
+    trimRange.end,
     backgroundImage,
     backgroundConfig,
     originalParsed.cues,
@@ -302,8 +411,18 @@ export function App() {
     setExportProgress(INITIAL_EXPORT_PROGRESS);
   }, [isExporting]);
 
+  const handleReconfigureExport = useCallback(() => {
+    if (isExporting) return;
+    setExportProgress({
+      ...INITIAL_EXPORT_PROGRESS,
+      status: 'configure',
+      totalDuration: audioEngine.duration,
+    });
+  }, [audioEngine.duration, isExporting]);
+
   const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
   const totalCueCount = originalParsed.cues.length + translationParsed.cues.length;
+  const exportBadgeLabel = `REC • ${EXPORT_QUALITIES[exportProgress.quality].label} • ${exportProgress.fps} FPS`;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#090a0e] text-zinc-100 lg:h-screen lg:overflow-hidden">
@@ -311,7 +430,6 @@ export function App() {
 
       {/* Clean Minimal Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0d0e14]/95 px-5 py-3 backdrop-blur-md">
-        {/* Brand */}
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-amber-400 text-zinc-950 shadow-md shadow-sky-500/20">
             <Clapperboard className="h-4 w-4" />
@@ -321,7 +439,6 @@ export function App() {
           </h1>
         </div>
 
-        {/* Always-Accessible Aspect Ratio Pill Switcher */}
         <div
           role="group"
           aria-label="Video aspect ratio"
@@ -354,11 +471,10 @@ export function App() {
           })}
         </div>
 
-        {/* Single Clear Export CTA */}
         <button
           type="button"
           disabled={!hasAudio || isExporting}
-          onClick={handleStartExport}
+          onClick={handleOpenExportSettings}
           className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:text-sm"
         >
           {isExporting ? (
@@ -369,15 +485,14 @@ export function App() {
           ) : (
             <>
               <Download className="h-4 w-4" />
-              Render &amp; Download Video
+              Export Video
             </>
           )}
         </button>
       </header>
 
-      {/* Simplified 2-Column Workspace: Hero Preview + One 3-Step Inspector */}
+      {/* Simplified 2-Column Workspace */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
-        {/* Left/Main Hero Area: Video Preview + Transport */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <PreviewCanvas
             canvasRef={canvasRef}
@@ -385,6 +500,7 @@ export function App() {
             currentTime={audioEngine.currentTime}
             isPlaying={audioEngine.isPlaying}
             isExporting={isExporting}
+            exportBadgeLabel={exportBadgeLabel}
             backgroundImage={backgroundImage}
             backgroundConfig={backgroundConfig}
             originalCues={originalParsed.cues}
@@ -399,6 +515,7 @@ export function App() {
 
           <TransportBar
             isPlaying={audioEngine.isPlaying}
+            isPreviewingCut={isPreviewingCut}
             isExporting={isExporting}
             hasAudio={hasAudio}
             currentTime={audioEngine.currentTime}
@@ -407,19 +524,31 @@ export function App() {
             isMuted={audioEngine.isMuted}
             originalCues={originalParsed.cues}
             translationCues={translationParsed.cues}
-            onTogglePlayPause={() => void audioEngine.togglePlayPause()}
-            onSeek={audioEngine.seek}
+            trimRange={trimRange}
+            isTrimOpen={isTrimOpen}
+            onToggleTrimOpen={() => setIsTrimOpen((prev) => !prev)}
+            onTrimRangeChange={handleTrimRangeChange}
+            onResetTrim={handleResetTrim}
+            onPreviewCut={() => void handlePreviewCut()}
+            onStopPreviewCut={handleStopPreviewCut}
+            onTogglePlayPause={() => {
+              setIsPreviewingCut(false);
+              void audioEngine.togglePlayPause();
+            }}
+            onSeek={(t) => {
+              setIsPreviewingCut(false);
+              audioEngine.seek(t);
+            }}
             onVolumeChange={audioEngine.setVolume}
             onToggleMute={audioEngine.toggleMute}
           />
         </div>
 
-        {/* Right Guided 3-Step Inspector Drawer */}
+        {/* Right Guided 3-Step Inspector */}
         <aside
           aria-label="Studio controls"
           className="flex w-full shrink-0 flex-col border-t border-white/[0.06] bg-[#111218] lg:w-[400px] lg:border-t-0 lg:border-l xl:w-[430px]"
         >
-          {/* 3-Step Tab Bar */}
           <div className="border-b border-white/[0.06] px-4 py-3">
             <div
               role="tablist"
@@ -455,7 +584,7 @@ export function App() {
                 <Languages className="h-3.5 w-3.5 text-amber-400" />
                 <span>2. Lyrics</span>
                 {totalCueCount > 0 && (
-                  <span className="rounded-full bg-white/10 px-1.5 text-[10px] font-mono text-zinc-300">
+                  <span className="rounded-full bg-white/10 px-1.5 font-mono text-[10px] text-zinc-300">
                     {totalCueCount}
                   </span>
                 )}
@@ -478,7 +607,6 @@ export function App() {
             </div>
           </div>
 
-          {/* Active Step Content */}
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {activeTab === 'lyrics' ? (
               <SubtitleEditor
@@ -496,7 +624,10 @@ export function App() {
                   setTranslationRaw(raw);
                   if (hint !== undefined) setTranslationHint(hint);
                 }}
-                onSeekToTime={audioEngine.seek}
+                onSeekToTime={(t) => {
+                  setIsPreviewingCut(false);
+                  audioEngine.seek(t);
+                }}
                 onNextStep={() => setActiveTab('style')}
               />
             ) : (
@@ -535,6 +666,13 @@ export function App() {
         isOpen={isExportModalOpen}
         progress={exportProgress}
         aspectRatio={aspectRatio}
+        audioDuration={audioEngine.duration}
+        trimRange={trimRange}
+        settings={exportSettings}
+        onSettingsChange={(patch) => setExportSettings((prev) => ({ ...prev, ...patch }))}
+        onTrimRangeChange={handleTrimRangeChange}
+        onStartExport={handleStartExport}
+        onReconfigure={handleReconfigureExport}
         onCancel={handleCancelExport}
         onClose={handleCloseExportModal}
       />

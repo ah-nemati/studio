@@ -20,6 +20,7 @@ interface PreviewCanvasProps {
   currentTime: number;
   isPlaying: boolean;
   isExporting: boolean;
+  exportBadgeLabel?: string;
   backgroundImage: HTMLImageElement | null;
   backgroundConfig: BackgroundConfig;
   originalCues: SubtitleCue[];
@@ -62,6 +63,7 @@ export function PreviewCanvas({
   currentTime,
   isPlaying,
   isExporting,
+  exportBadgeLabel,
   backgroundImage,
   backgroundConfig,
   originalCues,
@@ -346,7 +348,7 @@ export function PreviewCanvas({
           {isExporting && (
             <div className="pointer-events-none absolute top-3.5 left-3.5 inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-rose-300 backdrop-blur-sm">
               <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
-              REC • 30 FPS
+              {exportBadgeLabel || 'REC • 30 FPS'}
             </div>
           )}
         </div>

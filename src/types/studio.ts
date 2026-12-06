@@ -32,6 +32,82 @@ export const ASPECT_RATIOS: Record<AspectRatioKey, AspectRatioConfig> = {
   },
 };
 
+export type ExportQualityKey = '480p' | '720p' | '1080p' | '1440p';
+
+export type ExportFps = 30 | 60;
+
+export interface ExportQualityConfig {
+  key: ExportQualityKey;
+  label: string;
+  badge: string;
+  /** Scale factor relative to 1080p reference dimensions */
+  scale: number;
+  videoBitsPerSecond: number;
+  audioBitsPerSecond: number;
+}
+
+export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
+  '480p': {
+    key: '480p',
+    label: '480p',
+    badge: 'Fast / Compact',
+    scale: 480 / 1080,
+    videoBitsPerSecond: 2_500_000,
+    audioBitsPerSecond: 128_000,
+  },
+  '720p': {
+    key: '720p',
+    label: '720p',
+    badge: 'HD',
+    scale: 720 / 1080,
+    videoBitsPerSecond: 5_000_000,
+    audioBitsPerSecond: 160_000,
+  },
+  '1080p': {
+    key: '1080p',
+    label: '1080p',
+    badge: 'Full HD',
+    scale: 1,
+    videoBitsPerSecond: 8_000_000,
+    audioBitsPerSecond: 192_000,
+  },
+  '1440p': {
+    key: '1440p',
+    label: '2K',
+    badge: '1440p Ultra',
+    scale: 1440 / 1080,
+    videoBitsPerSecond: 14_000_000,
+    audioBitsPerSecond: 256_000,
+  },
+};
+
+/**
+ * Computes codec-safe (even-integer) export pixel dimensions for a given aspect ratio and quality.
+ */
+export function getExportDimensions(
+  aspectRatio: AspectRatioKey,
+  quality: ExportQualityKey,
+): { width: number; height: number } {
+  const base = ASPECT_RATIOS[aspectRatio];
+  const { scale } = EXPORT_QUALITIES[quality];
+  const toEven = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  return {
+    width: toEven(base.width * scale),
+    height: toEven(base.height * scale),
+  };
+}
+
+export interface TrimRange {
+  start: number;
+  end: number;
+}
+
+export interface ExportSettings {
+  quality: ExportQualityKey;
+  fps: ExportFps;
+  useTrim: boolean;
+}
+
 export type FontFamilyOption =
   | 'Inter'
   | 'Montserrat'
@@ -120,6 +196,7 @@ export interface MediaFileInfo {
 
 export type ExportStatus =
   | 'idle'
+  | 'configure'
   | 'preparing'
   | 'rendering'
   | 'finalizing'
@@ -132,6 +209,12 @@ export interface ExportProgress {
   percent: number;
   currentTime: number;
   totalDuration: number;
+  clipStart: number;
+  clipEnd: number;
+  width: number;
+  height: number;
+  fps: ExportFps;
+  quality: ExportQualityKey;
   elapsedMs: number;
   remainingMs: number | null;
   mimeType: string;
@@ -178,4 +261,10 @@ export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
   blur: 0,
   kenBurns: false,
   showVisualizer: true,
+};
+
+export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
+  quality: '1080p',
+  fps: 30,
+  useTrim: false,
 };
