@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioWaveform, Crosshair, Move, RotateCcw } from 'lucide-react';
+import { Crosshair, Move, RotateCcw } from 'lucide-react';
 import type {
   AspectRatioKey,
   BackgroundConfig,
@@ -30,10 +30,9 @@ interface PreviewCanvasProps {
   getFrequencyData: () => Uint8Array | null;
   onPositionChange: (track: TrackKey, position: BoxPosition) => void;
   onResetPositions: () => void;
-  onToggleVisualizer: () => void;
 }
 
-const CENTER_SNAP_THRESHOLD = 0.016; // ~1.6% of canvas width
+const CENTER_SNAP_THRESHOLD = 0.016;
 
 function hitTestBounds(
   canvasX: number,
@@ -41,7 +40,6 @@ function hitTestBounds(
   bounds: Partial<Record<TrackKey, BoxBounds>>,
 ): TrackKey | null {
   const padding = 10;
-  // Test translation first (rendered on top), then original
   const order: TrackKey[] = ['translation', 'original'];
   for (const track of order) {
     const b = bounds[track];
@@ -74,15 +72,14 @@ export function PreviewCanvas({
   getFrequencyData,
   onPositionChange,
   onResetPositions,
-  onToggleVisualizer,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boundsRef = useRef<Partial<Record<TrackKey, BoxBounds>>>({});
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
   const [displaySize, setDisplaySize] = useState<{ width: number; height: number }>({
-    width: 640,
-    height: 360,
+    width: 720,
+    height: 405,
   });
   const [hoveredTrack, setHoveredTrack] = useState<TrackKey | null>(null);
   const [draggingTrack, setDraggingTrack] = useState<TrackKey | null>(null);
@@ -91,7 +88,6 @@ export function PreviewCanvas({
 
   const dims = ASPECT_RATIOS[aspectRatio];
 
-  // Re-trigger paint once Google Fonts (Vazirmatn, Inter, Montserrat, Playfair Display) finish loading
   useEffect(() => {
     let active = true;
     if (document.fonts && document.fonts.ready) {
@@ -104,14 +100,13 @@ export function PreviewCanvas({
     };
   }, [originalStyle.fontFamily, translationStyle.fontFamily]);
 
-  // Smoothly scale canvas display size to fit viewport stage while preserving exact aspect ratio
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
 
     const computeFit = () => {
       const rect = stage.getBoundingClientRect();
-      const pad = 24;
+      const pad = 32;
       const availW = Math.max(200, rect.width - pad);
       const availH = Math.max(200, rect.height - pad);
       const ratio = dims.width / dims.height;
@@ -188,12 +183,10 @@ export function PreviewCanvas({
     getFrequencyData,
   ]);
 
-  // Immediate repaint on any state change or font ready tick
   useEffect(() => {
     drawNow();
   }, [drawNow, fontsLoadedTick]);
 
-  // Smooth continuous rAF updates while playing for visualizer decay & Ken Burns zoom
   useEffect(() => {
     if (!isPlaying || isExporting) return;
     let rafId = 0;
@@ -247,7 +240,6 @@ export function PreviewCanvas({
       let normX = Math.max(0.05, Math.min(0.95, targetCenterX / dims.width));
       const normY = Math.max(0.05, Math.min(0.95, targetCenterY / dims.height));
 
-      // Vertical center-snap guide when dragged near horizontal center
       if (Math.abs(normX - 0.5) <= CENTER_SNAP_THRESHOLD) {
         normX = 0.5;
         setShowCenterSnapGuide(true);
@@ -290,65 +282,48 @@ export function PreviewCanvas({
   return (
     <section
       aria-label="Live video preview canvas"
-      className="flex min-h-0 flex-1 flex-col bg-[radial-gradient(circle_at_center,_rgba(39,39,42,0.45)_0%,_rgba(9,9,11,1)_72%)]"
+      className="flex min-h-0 flex-1 flex-col bg-[radial-gradient(ellipse_at_center,_rgba(30,34,54,0.38)_0%,_rgba(9,10,14,1)_72%)]"
     >
-      {/* Stage Utility Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/75 px-4 py-2">
-        <div className="flex items-center gap-2.5 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-300">
+      {/* Minimal Calm Stage Subbar */}
+      <div className="flex items-center justify-between gap-2 px-5 pt-3.5 pb-1 text-xs">
+        <div className="flex items-center gap-2.5 text-zinc-400">
+          <span className="font-mono text-[11px] text-zinc-500">
             {dims.width} × {dims.height}
           </span>
-          <span className="hidden items-center gap-1.5 text-zinc-400 sm:inline-flex">
-            <Move className="h-3.5 w-3.5 text-sky-400" />
-            Drag lyric boxes directly on canvas
-          </span>
-          {showCenterSnapGuide && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
-              <Crosshair className="h-3 w-3" />
-              Centered
+          <span className="text-zinc-700">•</span>
+          {showCenterSnapGuide ? (
+            <span className="inline-flex items-center gap-1 font-medium text-sky-400">
+              <Crosshair className="h-3.5 w-3.5" />
+              Snapped to center
             </span>
-          )}
-          {inSilentGap && !isExporting && (
-            <span className="inline-flex items-center rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[11px] text-zinc-400">
-              Silent gap — boxes hidden
+          ) : inSilentGap && !isExporting ? (
+            <span className="text-zinc-500">Silent gap — lyrics hidden</span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-zinc-400">
+              <Move className="h-3.5 w-3.5 text-zinc-500" />
+              Drag text directly on preview
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={onToggleVisualizer}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:opacity-40 ${
-              backgroundConfig.showVisualizer
-                ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-            }`}
-          >
-            <AudioWaveform className="h-3.5 w-3.5" />
-            Visualizer
-          </button>
-
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={onResetPositions}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white disabled:opacity-40"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset Positions
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={isExporting}
+          onClick={onResetPositions}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Reset Positions
+        </button>
       </div>
 
-      {/* Responsive Centered Video Canvas Stage */}
+      {/* Hero Video Stage */}
       <div
         ref={stageRef}
-        className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-hidden p-3"
+        className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-hidden p-4"
       >
         <div
-          className="relative overflow-hidden rounded-xl border border-zinc-800/90 bg-black shadow-2xl shadow-black/80 ring-1 ring-white/5 transition-[width,height] duration-200 ease-out"
+          className="relative overflow-hidden rounded-2xl bg-black shadow-[0_24px_80px_-12px_rgba(0,0,0,0.85)] ring-1 ring-white/10 transition-[width,height] duration-200 ease-out"
           style={{
             width: `${displaySize.width}px`,
             height: `${displaySize.height}px`,
@@ -369,7 +344,7 @@ export function PreviewCanvas({
           />
 
           {isExporting && (
-            <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-rose-300 backdrop-blur-sm">
+            <div className="pointer-events-none absolute top-3.5 left-3.5 inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-rose-300 backdrop-blur-sm">
               <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
               REC • 30 FPS
             </div>

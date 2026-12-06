@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clapperboard, Download, Loader2 } from 'lucide-react';
+import {
+  Clapperboard,
+  Download,
+  Image as ImageIcon,
+  Languages,
+  Loader2,
+  Monitor,
+  Palette,
+  Smartphone,
+  Square,
+} from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { SidebarControls } from './components/SidebarControls';
@@ -17,6 +27,7 @@ import type {
   TrackStyle,
 } from './types/studio';
 import {
+  ASPECT_RATIOS,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_ORIGINAL_STYLE,
   DEFAULT_POSITIONS,
@@ -30,6 +41,8 @@ import {
 } from './utils/demoAssets';
 import { parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
+
+type StudioTab = 'media' | 'lyrics' | 'style';
 
 const INITIAL_EXPORT_PROGRESS: ExportProgress = {
   status: 'idle',
@@ -46,6 +59,12 @@ const INITIAL_EXPORT_PROGRESS: ExportProgress = {
   errorMessage: null,
 };
 
+const RATIO_ICONS: Record<AspectRatioKey, typeof Monitor> = {
+  '16:9': Monitor,
+  '9:16': Smartphone,
+  '1:1': Square,
+};
+
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgObjectUrlRef = useRef<string | null>(null);
@@ -54,6 +73,7 @@ export function App() {
 
   const audioEngine = useAudioEngine();
 
+  const [activeTab, setActiveTab] = useState<StudioTab>('media');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioKey>('16:9');
   const [backgroundConfig, setBackgroundConfig] = useState<BackgroundConfig>(
     DEFAULT_BACKGROUND_CONFIG,
@@ -146,13 +166,11 @@ export function App() {
     setPositions(DEFAULT_POSITIONS);
   }, [audioEngine.loadAudioBlob, loadImageFromSrc]);
 
-  // Initialize built-in demo on mount so the studio is immediately playable & interactive
   useEffect(() => {
     loadDemoProject();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Revoke object URLs on unmount
   useEffect(() => {
     return () => {
       if (bgObjectUrlRef.current) {
@@ -164,7 +182,6 @@ export function App() {
     };
   }, []);
 
-  // Spacebar shortcut for Play/Pause outside form controls
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || isExporting || isExportModalOpen) return;
@@ -286,148 +303,234 @@ export function App() {
   }, [isExporting]);
 
   const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
+  const totalCueCount = originalParsed.cues.length + translationParsed.cues.length;
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100 lg:h-screen lg:overflow-hidden">
-      {/* Hidden persistent audio element connected to Web Audio API */}
+    <div className="flex min-h-screen flex-col bg-[#090a0e] text-zinc-100 lg:h-screen lg:overflow-hidden">
       <audio ref={audioEngine.audioRef} preload="metadata" crossOrigin="anonymous" className="hidden" />
 
-      {/* Top Studio Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-zinc-950/95 px-4 py-2.5 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-amber-400 text-zinc-950 shadow-lg shadow-sky-500/20">
-            <Clapperboard className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold tracking-tight text-zinc-100 sm:text-base">
-                LyricForge Studio
-              </h1>
-              <span className="hidden rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-400 sm:inline-block">
-                Dual-Language EN / FA
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-500">
-              Interactive HTML5 Canvas &amp; Synced Web Audio Lyric Video Generator
-            </p>
-          </div>
-        </div>
-
+      {/* Clean Minimal Top Bar */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0d0e14]/95 px-5 py-3 backdrop-blur-md">
+        {/* Brand */}
         <div className="flex items-center gap-2.5">
-          <div className="hidden items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/70 px-3 py-1.5 text-xs text-zinc-400 md:flex">
-            <span className="h-2 w-2 rounded-full bg-sky-400" />
-            <span>{originalParsed.cues.length} EN</span>
-            <span className="text-zinc-700">•</span>
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span>{translationParsed.cues.length} FA</span>
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-amber-400 text-zinc-950 shadow-md shadow-sky-500/20">
+            <Clapperboard className="h-4 w-4" />
           </div>
-
-          <button
-            type="button"
-            disabled={!hasAudio || isExporting}
-            onClick={handleStartExport}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 via-indigo-500 to-sky-500 bg-[length:200%_100%] px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-sky-500/20 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:text-sm"
-          >
-            {isExporting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Rendering {exportProgress.percent}%
-              </>
-            ) : (
-              <>
-                <Download className="h-4 w-4" />
-                Render &amp; Download Video
-              </>
-            )}
-          </button>
+          <h1 className="text-sm font-bold tracking-tight text-white sm:text-base">
+            LyricForge
+          </h1>
         </div>
+
+        {/* Always-Accessible Aspect Ratio Pill Switcher */}
+        <div
+          role="group"
+          aria-label="Video aspect ratio"
+          className="flex items-center gap-1 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1"
+        >
+          {(Object.keys(ASPECT_RATIOS) as AspectRatioKey[]).map((key) => {
+            const cfg = ASPECT_RATIOS[key];
+            const Icon = RATIO_ICONS[key];
+            const active = aspectRatio === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                disabled={isExporting}
+                onClick={() => setAspectRatio(key)}
+                title={`${cfg.label} (${cfg.width}×${cfg.height} — ${cfg.platform})`}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-45 ${
+                  active
+                    ? 'bg-white text-zinc-950 shadow-sm'
+                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{cfg.label}</span>
+                <span className={`hidden text-[10px] sm:inline ${active ? 'text-zinc-600' : 'text-zinc-500'}`}>
+                  {cfg.platform}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Single Clear Export CTA */}
+        <button
+          type="button"
+          disabled={!hasAudio || isExporting}
+          onClick={handleStartExport}
+          className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:text-sm"
+        >
+          {isExporting ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Rendering {exportProgress.percent}%
+            </>
+          ) : (
+            <>
+              <Download className="h-4 w-4" />
+              Render &amp; Download Video
+            </>
+          )}
+        </button>
       </header>
 
-      {/* Main 3-Pane Studio Workspace */}
+      {/* Simplified 2-Column Workspace: Hero Preview + One 3-Step Inspector */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
-        <SidebarControls
-          aspectRatio={aspectRatio}
-          onAspectRatioChange={setAspectRatio}
-          backgroundInfo={backgroundInfo}
-          backgroundPreviewUrl={backgroundPreviewUrl}
-          backgroundConfig={backgroundConfig}
-          onBackgroundUpload={handleBackgroundUpload}
-          onBackgroundRemove={handleBackgroundRemove}
-          onBackgroundConfigChange={(patch) =>
-            setBackgroundConfig((prev) => ({ ...prev, ...patch }))
-          }
-          audioInfo={audioEngine.audioInfo}
-          audioDuration={audioEngine.duration}
-          onAudioUpload={audioEngine.loadAudioFile}
-          onLoadDemoProject={loadDemoProject}
-          originalStyle={originalStyle}
-          translationStyle={translationStyle}
-          onOriginalStyleChange={(patch) => setOriginalStyle((prev) => ({ ...prev, ...patch }))}
-          onTranslationStyleChange={(patch) =>
-            setTranslationStyle((prev) => ({ ...prev, ...patch }))
-          }
-          onResetPositions={handleResetPositions}
-          disabled={isExporting}
-        />
+        {/* Left/Main Hero Area: Video Preview + Transport */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <PreviewCanvas
+            canvasRef={canvasRef}
+            aspectRatio={aspectRatio}
+            currentTime={audioEngine.currentTime}
+            isPlaying={audioEngine.isPlaying}
+            isExporting={isExporting}
+            backgroundImage={backgroundImage}
+            backgroundConfig={backgroundConfig}
+            originalCues={originalParsed.cues}
+            translationCues={translationParsed.cues}
+            originalStyle={originalStyle}
+            translationStyle={translationStyle}
+            positions={positions}
+            getFrequencyData={audioEngine.getFrequencyData}
+            onPositionChange={handlePositionChange}
+            onResetPositions={handleResetPositions}
+          />
 
-        <PreviewCanvas
-          canvasRef={canvasRef}
-          aspectRatio={aspectRatio}
-          currentTime={audioEngine.currentTime}
-          isPlaying={audioEngine.isPlaying}
-          isExporting={isExporting}
-          backgroundImage={backgroundImage}
-          backgroundConfig={backgroundConfig}
-          originalCues={originalParsed.cues}
-          translationCues={translationParsed.cues}
-          originalStyle={originalStyle}
-          translationStyle={translationStyle}
-          positions={positions}
-          getFrequencyData={audioEngine.getFrequencyData}
-          onPositionChange={handlePositionChange}
-          onResetPositions={handleResetPositions}
-          onToggleVisualizer={() =>
-            setBackgroundConfig((prev) => ({ ...prev, showVisualizer: !prev.showVisualizer }))
-          }
-        />
+          <TransportBar
+            isPlaying={audioEngine.isPlaying}
+            isExporting={isExporting}
+            hasAudio={hasAudio}
+            currentTime={audioEngine.currentTime}
+            duration={audioEngine.duration}
+            volume={audioEngine.volume}
+            isMuted={audioEngine.isMuted}
+            originalCues={originalParsed.cues}
+            translationCues={translationParsed.cues}
+            onTogglePlayPause={() => void audioEngine.togglePlayPause()}
+            onSeek={audioEngine.seek}
+            onVolumeChange={audioEngine.setVolume}
+            onToggleMute={audioEngine.toggleMute}
+          />
+        </div>
 
-        <SubtitleEditor
-          originalRaw={originalRaw}
-          translationRaw={translationRaw}
-          originalParsed={originalParsed}
-          translationParsed={translationParsed}
-          currentTime={audioEngine.currentTime}
-          disabled={isExporting}
-          onOriginalChange={(raw, hint) => {
-            setOriginalRaw(raw);
-            if (hint !== undefined) setOriginalHint(hint);
-          }}
-          onTranslationChange={(raw, hint) => {
-            setTranslationRaw(raw);
-            if (hint !== undefined) setTranslationHint(hint);
-          }}
-          onSeekToTime={audioEngine.seek}
-        />
+        {/* Right Guided 3-Step Inspector Drawer */}
+        <aside
+          aria-label="Studio controls"
+          className="flex w-full shrink-0 flex-col border-t border-white/[0.06] bg-[#111218] lg:w-[400px] lg:border-t-0 lg:border-l xl:w-[430px]"
+        >
+          {/* 3-Step Tab Bar */}
+          <div className="border-b border-white/[0.06] px-4 py-3">
+            <div
+              role="tablist"
+              aria-label="Studio workflow steps"
+              className="grid grid-cols-3 gap-1 rounded-xl bg-black/35 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'media'}
+                onClick={() => setActiveTab('media')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                  activeTab === 'media'
+                    ? 'bg-white/[0.11] text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-sky-400" />
+                <span>1. Media</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'lyrics'}
+                onClick={() => setActiveTab('lyrics')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                  activeTab === 'lyrics'
+                    ? 'bg-white/[0.11] text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Languages className="h-3.5 w-3.5 text-amber-400" />
+                <span>2. Lyrics</span>
+                {totalCueCount > 0 && (
+                  <span className="rounded-full bg-white/10 px-1.5 text-[10px] font-mono text-zinc-300">
+                    {totalCueCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'style'}
+                onClick={() => setActiveTab('style')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                  activeTab === 'style'
+                    ? 'bg-white/[0.11] text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Palette className="h-3.5 w-3.5 text-indigo-400" />
+                <span>3. Style</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Active Step Content */}
+          <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {activeTab === 'lyrics' ? (
+              <SubtitleEditor
+                originalRaw={originalRaw}
+                translationRaw={translationRaw}
+                originalParsed={originalParsed}
+                translationParsed={translationParsed}
+                currentTime={audioEngine.currentTime}
+                disabled={isExporting}
+                onOriginalChange={(raw, hint) => {
+                  setOriginalRaw(raw);
+                  if (hint !== undefined) setOriginalHint(hint);
+                }}
+                onTranslationChange={(raw, hint) => {
+                  setTranslationRaw(raw);
+                  if (hint !== undefined) setTranslationHint(hint);
+                }}
+                onSeekToTime={audioEngine.seek}
+                onNextStep={() => setActiveTab('style')}
+              />
+            ) : (
+              <SidebarControls
+                section={activeTab}
+                backgroundInfo={backgroundInfo}
+                backgroundPreviewUrl={backgroundPreviewUrl}
+                backgroundConfig={backgroundConfig}
+                onBackgroundUpload={handleBackgroundUpload}
+                onBackgroundRemove={handleBackgroundRemove}
+                onBackgroundConfigChange={(patch) =>
+                  setBackgroundConfig((prev) => ({ ...prev, ...patch }))
+                }
+                audioInfo={audioEngine.audioInfo}
+                audioDuration={audioEngine.duration}
+                onAudioUpload={audioEngine.loadAudioFile}
+                onLoadDemoProject={loadDemoProject}
+                originalStyle={originalStyle}
+                translationStyle={translationStyle}
+                onOriginalStyleChange={(patch) =>
+                  setOriginalStyle((prev) => ({ ...prev, ...patch }))
+                }
+                onTranslationStyleChange={(patch) =>
+                  setTranslationStyle((prev) => ({ ...prev, ...patch }))
+                }
+                onResetPositions={handleResetPositions}
+                onNextStep={activeTab === 'media' ? () => setActiveTab('lyrics') : undefined}
+                disabled={isExporting}
+              />
+            )}
+          </div>
+        </aside>
       </main>
 
-      {/* Bottom Audio Transport Bar */}
-      <TransportBar
-        isPlaying={audioEngine.isPlaying}
-        isExporting={isExporting}
-        hasAudio={hasAudio}
-        currentTime={audioEngine.currentTime}
-        duration={audioEngine.duration}
-        volume={audioEngine.volume}
-        isMuted={audioEngine.isMuted}
-        originalCues={originalParsed.cues}
-        translationCues={translationParsed.cues}
-        onTogglePlayPause={() => void audioEngine.togglePlayPause()}
-        onSeek={audioEngine.seek}
-        onVolumeChange={audioEngine.setVolume}
-        onToggleMute={audioEngine.toggleMute}
-      />
-
-      {/* Native Modal Video Export Dialog */}
       <ExportModal
         isOpen={isExportModalOpen}
         progress={exportProgress}
