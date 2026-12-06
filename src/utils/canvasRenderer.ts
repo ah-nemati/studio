@@ -231,12 +231,13 @@ function drawVisualizer(
       level = Math.pow(raw, 1.35) * (1 - distFromCenter * 0.22);
     }
 
-    const h = minBarHeight + level * (maxBarHeight - minBarHeight);
-    const x = startX + i * step + (step - barWidth) / 2;
+    const h = Math.round(minBarHeight + level * (maxBarHeight - minBarHeight));
+    const x = Math.round(startX + i * step + (step - barWidth) / 2);
     const y = bottomY - h;
+    const w = Math.round(barWidth);
 
     ctx.globalAlpha = level > 0.01 ? 0.35 + level * 0.55 : 0.18;
-    drawRoundedRectPath(ctx, x, y, barWidth, h, barWidth / 2);
+    drawRoundedRectPath(ctx, x, y, w, h, w / 2);
     ctx.fill();
   }
 

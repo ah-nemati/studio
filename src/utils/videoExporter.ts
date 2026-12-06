@@ -2,6 +2,7 @@ import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import type {
   AspectRatioKey,
   BackgroundConfig,
+  ExportCompressionMode,
   ExportFps,
   ExportProgress,
   ExportQualityKey,
@@ -11,8 +12,9 @@ import type {
 } from '../types/studio';
 import {
   ASPECT_RATIOS,
-  EXPORT_QUALITIES,
   getExportDimensions,
+  getMotionLevel,
+  getTargetAudioBitrate,
   getTargetVideoBitrate,
 } from '../types/studio';
 import { OfflineSpectrumAnalyzer } from './audioFft';
@@ -29,6 +31,7 @@ export interface VideoExportOptions {
   aspectRatio: AspectRatioKey;
   quality: ExportQualityKey;
   fps: ExportFps;
+  compression: ExportCompressionMode;
   /** Trim start in seconds (defaults to 0) */
   trimStart: number;
   /** Trim end in seconds (defaults to audio duration) */
@@ -202,6 +205,7 @@ async function negotiateWebCodecsPlan(
       framerate: fps,
       bitrateMode: 'variable',
       latencyMode: 'quality',
+      ...(cand.muxer === 'avc' ? { avc: { format: 'avc' as const } } : {}),
     };
 
     try {
@@ -353,6 +357,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     aspectRatio,
     quality,
     fps,
+    compression,
     trimStart,
     trimEnd,
     backgroundImage,
@@ -368,10 +373,9 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
   const refDims = ASPECT_RATIOS[aspectRatio];
   const outDims = getExportDimensions(aspectRatio, quality);
-  const qualityCfg = EXPORT_QUALITIES[quality];
-  const hasMotion = backgroundConfig.kenBurns || backgroundConfig.showVisualizer;
-  const targetVideoBitrate = getTargetVideoBitrate(quality, fps, hasMotion);
-  const targetAudioBitrate = qualityCfg.audioBitsPerSecond;
+  const motionLevel = getMotionLevel(backgroundConfig);
+  const targetVideoBitrate = getTargetVideoBitrate(quality, fps, compression, motionLevel);
+  const targetAudioBitrate = getTargetAudioBitrate(quality, compression);
 
   const rawDuration = Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
   const clipStart = Math.max(0, Math.min(Math.max(0, rawDuration - 0.5), trimStart));
@@ -598,8 +602,8 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     // 2. Render & encode every video frame deterministically (zero dropped frames, zero rate-control pixelation)
     const totalFrames = Math.max(1, Math.round(clipDuration * fps));
     const frameDurationUs = Math.round(1_000_000 / fps);
-    // 5-second GOP dramatically cuts redundant keyframe size on lyric videos while preserving fast seeking
-    const keyFrameInterval = fps * 5;
+    // Adaptive GOP: 8s keyframes for static backgrounds (tiny file size), 4s for animated scenes (YouTube/Instagram spec)
+    const keyFrameInterval = motionLevel === 'static' ? fps * 8 : fps * 4;
     let lastProgressEmitMs = 0;
 
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {

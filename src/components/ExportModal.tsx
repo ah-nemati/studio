@@ -5,22 +5,27 @@ import {
   Clock,
   Download,
   Film,
+  Instagram,
   Loader2,
   Scissors,
   Sliders,
   X,
+  Youtube,
 } from 'lucide-react';
 import type {
   AspectRatioKey,
+  ExportCompressionMode,
   ExportFps,
   ExportProgress,
   ExportQualityKey,
   ExportSettings,
+  MotionLevel,
   TrimRange,
 } from '../types/studio';
 import {
   EXPORT_QUALITIES,
   getExportDimensions,
+  getTargetAudioBitrate,
   getTargetVideoBitrate,
 } from '../types/studio';
 import { formatDurationMs, formatTimeDisplay } from '../utils/subtitleParser';
@@ -29,7 +34,7 @@ interface ExportModalProps {
   isOpen: boolean;
   progress: ExportProgress;
   aspectRatio: AspectRatioKey;
-  hasMotion: boolean;
+  motionLevel: MotionLevel;
   audioDuration: number;
   trimRange: TrimRange;
   settings: ExportSettings;
@@ -52,24 +57,31 @@ function formatBytes(bytes: number | null): string {
 function estimateSizeMb(
   quality: ExportQualityKey,
   fps: ExportFps,
-  hasMotion: boolean,
+  compression: ExportCompressionMode,
+  motionLevel: MotionLevel,
   durationSec: number,
 ): string {
   if (durationSec <= 0) return '0 MB';
-  const cfg = EXPORT_QUALITIES[quality];
-  const videoBps = getTargetVideoBitrate(quality, fps, hasMotion);
-  const totalBitsPerSec = videoBps + cfg.audioBitsPerSecond;
+  const videoBps = getTargetVideoBitrate(quality, fps, compression, motionLevel);
+  const audioBps = getTargetAudioBitrate(quality, compression);
+  const totalBitsPerSec = videoBps + audioBps;
   const bytes = (totalBitsPerSec / 8) * durationSec;
   return `~${Math.max(0.2, bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 const QUALITY_ORDER: ExportQualityKey[] = ['480p', '720p', '1080p', '1440p'];
 
+const COMPRESSION_OPTIONS: { key: ExportCompressionMode; label: string }[] = [
+  { key: 'compact', label: 'Compact' },
+  { key: 'balanced', label: 'Balanced' },
+  { key: 'high', label: 'Max' },
+];
+
 export function ExportModal({
   isOpen,
   progress,
   aspectRatio,
-  hasMotion,
+  motionLevel,
   audioDuration,
   trimRange,
   settings,
@@ -97,6 +109,10 @@ export function ExportModal({
   const activeClipDuration = Math.max(0, activeEnd - activeStart);
 
   const selectedDims = getExportDimensions(aspectRatio, settings.quality);
+  const targetMbps = (
+    getTargetVideoBitrate(settings.quality, settings.fps, settings.compression, motionLevel) /
+    1_000_000
+  ).toFixed(1);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -150,6 +166,11 @@ export function ExportModal({
     }
   };
 
+  const isInstagramPreset =
+    settings.quality === '1080p' && settings.fps === 30 && settings.compression === 'compact';
+  const isYoutubePreset =
+    settings.quality === '1080p' && settings.fps === 30 && settings.compression === 'balanced';
+
   return (
     <dialog
       ref={dialogRef}
@@ -192,7 +213,7 @@ export function ExportModal({
               </h1>
               <p className="text-xs text-zinc-400">
                 {isConfigure
-                  ? `${selectedDims.width}×${selectedDims.height} • ${settings.fps} FPS • ${activeClipDuration.toFixed(1)}s`
+                  ? `${selectedDims.width}×${selectedDims.height} • ${settings.fps} FPS • ${targetMbps} Mbps`
                   : `${progress.width}×${progress.height} • ${progress.fps} FPS • ${codecLabel}`}
               </p>
             </div>
@@ -211,19 +232,65 @@ export function ExportModal({
         </div>
 
         {/* Body */}
-        <div className="space-y-5 p-5">
+        <div className="space-y-4 p-5">
           {isConfigure ? (
             <>
-              {/* 1. Video Quality Picker */}
+              {/* 1-Click Platform Presets */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSettingsChange({ quality: '1080p', fps: 30, compression: 'compact' })
+                  }
+                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                    isInstagramPreset
+                      ? 'border-pink-400/60 bg-pink-500/15 text-white'
+                      : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <Instagram className="h-4 w-4 shrink-0 text-pink-400" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Instagram Optimized</div>
+                    <div className="text-[10px] text-zinc-400">1080p • Compact MP4</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSettingsChange({ quality: '1080p', fps: 30, compression: 'balanced' })
+                  }
+                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                    isYoutubePreset
+                      ? 'border-sky-400/60 bg-sky-500/15 text-white'
+                      : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <Youtube className="h-4 w-4 shrink-0 text-rose-400" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">YouTube Optimized</div>
+                    <div className="text-[10px] text-zinc-400">1080p • Balanced HD</div>
+                  </div>
+                </button>
+              </div>
+
+              {/* Resolution Picker */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-zinc-200">Video Quality</span>
-                  <span className="font-mono text-[11px] text-zinc-400">
-                    Max est. {estimateSizeMb(settings.quality, settings.fps, hasMotion, activeClipDuration)}
+                  <span className="font-semibold text-zinc-200">Resolution</span>
+                  <span className="font-mono text-[11px] font-semibold text-sky-400">
+                    Est.{' '}
+                    {estimateSizeMb(
+                      settings.quality,
+                      settings.fps,
+                      settings.compression,
+                      motionLevel,
+                      activeClipDuration,
+                    )}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="grid grid-cols-4 gap-2">
                   {QUALITY_ORDER.map((qKey) => {
                     const q = EXPORT_QUALITIES[qKey];
                     const d = getExportDimensions(aspectRatio, qKey);
@@ -233,15 +300,14 @@ export function ExportModal({
                         key={qKey}
                         type="button"
                         onClick={() => onSettingsChange({ quality: qKey })}
-                        className={`flex flex-col items-start rounded-xl border px-3 py-2.5 text-left transition ${
+                        className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
                           active
-                            ? 'border-sky-400/70 bg-sky-500/15 text-white shadow-inner shadow-sky-500/10'
+                            ? 'border-sky-400/70 bg-sky-500/15 text-white'
                             : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20 hover:bg-white/[0.05]'
                         }`}
                       >
                         <span className="text-sm font-bold">{q.label}</span>
-                        <span className="text-[10px] text-zinc-400">{q.badge}</span>
-                        <span className="mt-1 font-mono text-[10px] text-zinc-500">
+                        <span className="mt-0.5 font-mono text-[10px] text-zinc-400">
                           {d.width}×{d.height}
                         </span>
                       </button>
@@ -250,33 +316,50 @@ export function ExportModal({
                 </div>
               </div>
 
-              {/* 2. Frame Rate */}
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
-                <div>
-                  <div className="text-xs font-semibold text-zinc-200">Frame Rate</div>
-                  <div className="text-[11px] text-zinc-500">
-                    30 FPS for compatibility • 60 FPS for silky motion
+              {/* File Size Optimization & FPS Row */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                  <div className="text-[11px] font-semibold text-zinc-300">File Size / Bitrate</div>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/40 p-1">
+                    {COMPRESSION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => onSettingsChange({ compression: opt.key })}
+                        className={`rounded-md py-1 text-[11px] font-semibold transition ${
+                          settings.compression === opt.key
+                            ? 'bg-sky-500 text-zinc-950'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <div className="flex gap-1 rounded-lg bg-black/40 p-1">
-                  {([30, 60] as ExportFps[]).map((fpsOpt) => (
-                    <button
-                      key={fpsOpt}
-                      type="button"
-                      onClick={() => onSettingsChange({ fps: fpsOpt })}
-                      className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                        settings.fps === fpsOpt
-                          ? 'bg-sky-500 text-zinc-950'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      {fpsOpt} FPS
-                    </button>
-                  ))}
+
+                <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                  <div className="text-[11px] font-semibold text-zinc-300">Frame Rate</div>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/40 p-1">
+                    {([24, 30, 60] as ExportFps[]).map((fpsOpt) => (
+                      <button
+                        key={fpsOpt}
+                        type="button"
+                        onClick={() => onSettingsChange({ fps: fpsOpt })}
+                        className={`rounded-md py-1 text-[11px] font-semibold transition ${
+                          settings.fps === fpsOpt
+                            ? 'bg-sky-500 text-zinc-950'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {fpsOpt}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* 3. Export Range (Full Song vs Selected Cut) */}
+              {/* Export Range (Full Song vs Selected Cut) */}
               <div className="space-y-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
@@ -290,7 +373,7 @@ export function ExportModal({
                       onClick={() => onSettingsChange({ useTrim: false })}
                       className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                         !settings.useTrim
-                          ? 'bg-white text-zinc-950 font-semibold'
+                          ? 'bg-white font-semibold text-zinc-950'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
@@ -301,7 +384,7 @@ export function ExportModal({
                       onClick={() => onSettingsChange({ useTrim: true })}
                       className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                         settings.useTrim
-                          ? 'bg-amber-400 text-zinc-950 font-semibold'
+                          ? 'bg-amber-400 font-semibold text-zinc-950'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
@@ -406,11 +489,9 @@ export function ExportModal({
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-400">
-                    Exporting full song from <span className="font-mono text-zinc-200">00:00</span>{' '}
-                    to <span className="font-mono text-zinc-200">{formatTimeDisplay(safeDur)}</span>
-                    . Switch to <span className="text-amber-300">Selected Cut</span> or use the
-                    timeline <span className="text-amber-300">Cut</span> button to export a shorter
-                    clip.
+                    Full song (<span className="font-mono text-zinc-200">00:00</span> →{' '}
+                    <span className="font-mono text-zinc-200">{formatTimeDisplay(safeDur)}</span>).
+                    H.264 High Profile + AAC MP4 ready for Instagram &amp; YouTube.
                   </p>
                 )}
               </div>
@@ -429,10 +510,10 @@ export function ExportModal({
                     {progress.status === 'preparing'
                       ? 'Initializing audio & video stream…'
                       : progress.status === 'finalizing'
-                        ? 'Finalizing video container…'
+                        ? 'Finalizing MP4 container…'
                         : progress.status === 'completed'
                           ? 'Download started automatically'
-                          : `Recording ${formatTimeDisplay(progress.currentTime, true)} / ${formatTimeDisplay(progress.clipEnd, true)}`}
+                          : `Rendering ${formatTimeDisplay(progress.currentTime, true)} / ${formatTimeDisplay(progress.clipEnd, true)}`}
                   </span>
                   <span className="font-mono text-sm font-semibold tabular-nums text-sky-400">
                     {progress.percent}%

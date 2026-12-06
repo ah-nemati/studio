@@ -36,6 +36,7 @@ import {
   DEFAULT_POSITIONS,
   DEFAULT_TRANSLATION_STYLE,
   EXPORT_QUALITIES,
+  getMotionLevel,
 } from './types/studio';
 import {
   createDemoAudioBlob,
@@ -360,6 +361,7 @@ export function App() {
       aspectRatio,
       quality: exportSettings.quality,
       fps: exportSettings.fps,
+      compression: exportSettings.compression,
       trimStart: startSec,
       trimEnd: endSec,
       backgroundImage,
@@ -388,6 +390,7 @@ export function App() {
     aspectRatio,
     exportSettings.fps,
     exportSettings.quality,
+    exportSettings.compression,
     exportSettings.useTrim,
     trimRange.start,
     trimRange.end,
@@ -668,7 +671,7 @@ export function App() {
         isOpen={isExportModalOpen}
         progress={exportProgress}
         aspectRatio={aspectRatio}
-        hasMotion={backgroundConfig.kenBurns || backgroundConfig.showVisualizer}
+        motionLevel={getMotionLevel(backgroundConfig)}
         audioDuration={audioEngine.duration}
         trimRange={trimRange}
         settings={exportSettings}

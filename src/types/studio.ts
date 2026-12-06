@@ -34,7 +34,11 @@ export const ASPECT_RATIOS: Record<AspectRatioKey, AspectRatioConfig> = {
 
 export type ExportQualityKey = '480p' | '720p' | '1080p' | '1440p';
 
-export type ExportFps = 30 | 60;
+export type ExportFps = 24 | 30 | 60;
+
+export type ExportCompressionMode = 'compact' | 'balanced' | 'high';
+
+export type MotionLevel = 'static' | 'visualizer' | 'full';
 
 export interface ExportQualityConfig {
   key: ExportQualityKey;
@@ -42,10 +46,8 @@ export interface ExportQualityConfig {
   badge: string;
   /** Scale factor relative to 1080p reference dimensions */
   scale: number;
-  /** Target video bitrate (bps) for static lyric videos (no Ken Burns / visualizer) */
-  staticVideoBitsPerSecond: number;
-  /** Target video bitrate (bps) when Ken Burns zoom or audio visualizer adds motion */
-  motionVideoBitsPerSecond: number;
+  /** Base 30fps bitrate (bps) for static lyric videos in 'balanced' mode */
+  baseStaticBitrate: number;
   audioBitsPerSecond: number;
 }
 
@@ -53,10 +55,9 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
   '480p': {
     key: '480p',
     label: '480p',
-    badge: 'Fast / Compact',
+    badge: 'Ultra Light',
     scale: 480 / 1080,
-    staticVideoBitsPerSecond: 900_000,
-    motionVideoBitsPerSecond: 1_500_000,
+    baseStaticBitrate: 700_000,
     audioBitsPerSecond: 128_000,
   },
   '720p': {
@@ -64,8 +65,7 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '720p',
     badge: 'HD',
     scale: 720 / 1080,
-    staticVideoBitsPerSecond: 1_800_000,
-    motionVideoBitsPerSecond: 2_800_000,
+    baseStaticBitrate: 1_350_000,
     audioBitsPerSecond: 128_000,
   },
   '1080p': {
@@ -73,34 +73,60 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '1080p',
     badge: 'Full HD',
     scale: 1,
-    staticVideoBitsPerSecond: 2_800_000,
-    motionVideoBitsPerSecond: 5_000_000,
-    audioBitsPerSecond: 160_000,
+    baseStaticBitrate: 2_100_000,
+    audioBitsPerSecond: 128_000,
   },
   '1440p': {
     key: '1440p',
     label: '2K',
     badge: '1440p Ultra',
     scale: 1440 / 1080,
-    staticVideoBitsPerSecond: 5_000_000,
-    motionVideoBitsPerSecond: 8_500_000,
-    audioBitsPerSecond: 192_000,
+    baseStaticBitrate: 4_000_000,
+    audioBitsPerSecond: 160_000,
   },
 };
 
+export function getMotionLevel(config: BackgroundConfig): MotionLevel {
+  if (config.kenBurns) return 'full';
+  if (config.showVisualizer) return 'visualizer';
+  return 'static';
+}
+
 /**
- * Computes balanced, content-aware video bitrate tuned for sharp lyric videos
- * without unnecessary file-size bloat.
+ * Computes Instagram & YouTube optimized video bitrate tailored to lyric video motion level,
+ * compression mode, resolution, and frame rate.
  */
 export function getTargetVideoBitrate(
   quality: ExportQualityKey,
   fps: ExportFps,
-  hasMotion: boolean,
+  compression: ExportCompressionMode,
+  motionLevel: MotionLevel,
 ): number {
-  const cfg = EXPORT_QUALITIES[quality];
-  const base = hasMotion ? cfg.motionVideoBitsPerSecond : cfg.staticVideoBitsPerSecond;
-  const fpsFactor = fps === 60 ? 1.25 : 1;
-  return Math.round(base * fpsFactor);
+  const base = EXPORT_QUALITIES[quality].baseStaticBitrate;
+
+  // Content-aware multiplier: static photo needs far fewer bits than moving Ken Burns zoom
+  const motionMult =
+    motionLevel === 'static' ? 1.0 : motionLevel === 'visualizer' ? 1.28 : 1.58;
+
+  // Compression tier multiplier
+  const compressionMult =
+    compression === 'compact' ? 0.72 : compression === 'balanced' ? 1.0 : 1.45;
+
+  // Frame rate multiplier
+  const fpsMult = fps === 24 ? 0.85 : fps === 30 ? 1.0 : 1.25;
+
+  return Math.round(base * motionMult * compressionMult * fpsMult);
+}
+
+export function getTargetAudioBitrate(
+  quality: ExportQualityKey,
+  compression: ExportCompressionMode,
+): number {
+  if (compression === 'compact') return 128_000;
+  if (compression === 'high') {
+    return quality === '1440p' ? 192_000 : 160_000;
+  }
+  return EXPORT_QUALITIES[quality].audioBitsPerSecond;
 }
 
 /**
@@ -127,6 +153,7 @@ export interface TrimRange {
 export interface ExportSettings {
   quality: ExportQualityKey;
   fps: ExportFps;
+  compression: ExportCompressionMode;
   useTrim: boolean;
 }
 
@@ -289,5 +316,6 @@ export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   quality: '1080p',
   fps: 30,
+  compression: 'balanced',
   useTrim: false,
 };
