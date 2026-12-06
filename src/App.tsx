@@ -355,6 +355,7 @@ export function App() {
     const controller = startVideoExport({
       canvas,
       audioElement: audioEl,
+      audioBlob: audioEngine.getAudioBlob(),
       ensureAudioGraphReady: audioEngine.ensureAudioGraphReady,
       aspectRatio,
       quality: exportSettings.quality,
@@ -382,6 +383,7 @@ export function App() {
     audioEngine.audioRef,
     audioEngine.duration,
     audioEngine.ensureAudioGraphReady,
+    audioEngine.getAudioBlob,
     audioEngine.audioInfo?.name,
     aspectRatio,
     exportSettings.fps,

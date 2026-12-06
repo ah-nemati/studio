@@ -488,6 +488,8 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.scale(scaleX, scaleY);
 
   // 1. Background image (cover-fit + Ken Burns + blur + dim overlay)

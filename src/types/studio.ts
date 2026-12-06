@@ -52,7 +52,7 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '480p',
     badge: 'Fast / Compact',
     scale: 480 / 1080,
-    videoBitsPerSecond: 2_500_000,
+    videoBitsPerSecond: 5_000_000,
     audioBitsPerSecond: 128_000,
   },
   '720p': {
@@ -60,15 +60,15 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '720p',
     badge: 'HD',
     scale: 720 / 1080,
-    videoBitsPerSecond: 5_000_000,
-    audioBitsPerSecond: 160_000,
+    videoBitsPerSecond: 10_000_000,
+    audioBitsPerSecond: 192_000,
   },
   '1080p': {
     key: '1080p',
     label: '1080p',
     badge: 'Full HD',
     scale: 1,
-    videoBitsPerSecond: 8_000_000,
+    videoBitsPerSecond: 18_000_000,
     audioBitsPerSecond: 192_000,
   },
   '1440p': {
@@ -76,7 +76,7 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '2K',
     badge: '1440p Ultra',
     scale: 1440 / 1080,
-    videoBitsPerSecond: 14_000_000,
+    videoBitsPerSecond: 28_000_000,
     audioBitsPerSecond: 256_000,
   },
 };
@@ -218,6 +218,7 @@ export interface ExportProgress {
   elapsedMs: number;
   remainingMs: number | null;
   mimeType: string;
+  encoderLabel?: string;
   fileExtension: 'mp4' | 'webm';
   downloadUrl: string | null;
   fileName: string;

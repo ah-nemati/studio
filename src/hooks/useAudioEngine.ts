@@ -24,6 +24,7 @@ export interface AudioEngine {
   seek: (seconds: number) => void;
   setVolume: (value: number) => void;
   toggleMute: () => void;
+  getAudioBlob: () => Blob | null;
   getFrequencyData: () => Uint8Array | null;
   ensureAudioGraphReady: () => Promise<{
     analyser: AnalyserNode;
@@ -36,6 +37,7 @@ export function useAudioEngine(): AudioEngine {
   const nodesRef = useRef<WebAudioNodes | null>(null);
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const audioBlobRef = useRef<Blob | null>(null);
   const pendingInitialSeekRef = useRef<number | null>(null);
 
   const [audioInfo, setAudioInfo] = useState<MediaFileInfo | null>(null);
@@ -197,6 +199,7 @@ export function useAudioEngine(): AudioEngine {
 
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
+      audioBlobRef.current = blob;
       pendingInitialSeekRef.current = initialSeekTime;
 
       audio.src = url;
@@ -264,6 +267,8 @@ export function useAudioEngine(): AudioEngine {
     setIsMuted((prev) => !prev);
   }, []);
 
+  const getAudioBlob = useCallback((): Blob | null => audioBlobRef.current, []);
+
   const getFrequencyData = useCallback((): Uint8Array | null => {
     const nodes = nodesRef.current;
     const buffer = freqBufferRef.current;
@@ -287,6 +292,7 @@ export function useAudioEngine(): AudioEngine {
     seek,
     setVolume,
     toggleMute,
+    getAudioBlob,
     getFrequencyData,
     ensureAudioGraphReady,
   };

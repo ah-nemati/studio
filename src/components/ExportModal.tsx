@@ -131,7 +131,9 @@ export function ExportModal({
     };
   }, [isActiveRender, isOpen, onClose]);
 
-  const codecLabel = progress.fileExtension === 'mp4' ? 'MP4 (H.264 / AAC)' : 'WebM (VP9 / Opus)';
+  const codecLabel =
+    progress.encoderLabel ||
+    (progress.fileExtension === 'mp4' ? 'MP4 (H.264 High / AAC)' : 'WebM (VP9 / Opus)');
 
   const nudgeTrim = (edge: 'start' | 'end', delta: number) => {
     if (safeDur <= 0.5) return;
@@ -490,7 +492,9 @@ export function ExportModal({
                 </div>
                 {isActiveRender && (
                   <p className="mt-1.5 text-[11px] text-zinc-500">
-                    Keep this browser tab active while recording for smooth {progress.fps} FPS sync.
+                    {progress.encoderLabel?.includes('Studio HD')
+                      ? `Frame-accurate offline encoding at ${progress.width}×${progress.height} (${progress.fps} FPS) — zero dropped frames.`
+                      : `Keep this browser tab active while recording for smooth ${progress.fps} FPS sync.`}
                   </p>
                 )}
               </div>

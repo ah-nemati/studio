@@ -140,27 +140,29 @@ export function createDemoAudioBlob(durationSeconds = 24): Blob {
  * as an HTMLImageElement so Ken Burns, blur, and dim controls can be previewed immediately.
  */
 export function createDemoBackgroundDataUrl(): string {
+  const W = 2560;
+  const H = 1440;
   const canvas = document.createElement('canvas');
-  canvas.width = 1920;
-  canvas.height = 1080;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
   // Deep atmospheric indigo/slate twilight gradient
-  const baseGrad = ctx.createLinearGradient(0, 0, 1920, 1080);
+  const baseGrad = ctx.createLinearGradient(0, 0, W, H);
   baseGrad.addColorStop(0, '#090d1f');
   baseGrad.addColorStop(0.45, '#131836');
   baseGrad.addColorStop(0.78, '#1e1638');
   baseGrad.addColorStop(1, '#0c0f1d');
   ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, 0, 1920, 1080);
+  ctx.fillRect(0, 0, W, H);
 
   // Soft glowing nebula orbs
   const orbs = [
-    { x: 420, y: 310, r: 560, color: 'rgba(56, 189, 248, 0.22)' },
-    { x: 1460, y: 340, r: 620, color: 'rgba(168, 85, 247, 0.20)' },
-    { x: 960, y: 820, r: 680, color: 'rgba(245, 158, 11, 0.14)' },
-    { x: 1020, y: 420, r: 420, color: 'rgba(99, 102, 241, 0.18)' },
+    { x: W * 0.22, y: H * 0.28, r: W * 0.3, color: 'rgba(56, 189, 248, 0.22)' },
+    { x: W * 0.76, y: H * 0.31, r: W * 0.33, color: 'rgba(168, 85, 247, 0.20)' },
+    { x: W * 0.5, y: H * 0.76, r: W * 0.36, color: 'rgba(245, 158, 11, 0.14)' },
+    { x: W * 0.53, y: H * 0.39, r: W * 0.22, color: 'rgba(99, 102, 241, 0.18)' },
   ];
 
   for (const orb of orbs) {
@@ -168,7 +170,7 @@ export function createDemoBackgroundDataUrl(): string {
     g.addColorStop(0, orb.color);
     g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 1920, 1080);
+    ctx.fillRect(0, 0, W, H);
   }
 
   // Deterministic subtle starfield & bokeh dust
@@ -178,10 +180,10 @@ export function createDemoBackgroundDataUrl(): string {
     return (seed - 1) / 2147483646;
   };
 
-  for (let i = 0; i < 160; i++) {
-    const x = nextRand() * 1920;
-    const y = nextRand() * 1080;
-    const radius = nextRand() * 2.1 + 0.5;
+  for (let i = 0; i < 200; i++) {
+    const x = nextRand() * W;
+    const y = nextRand() * H;
+    const radius = nextRand() * 2.6 + 0.6;
     const alpha = nextRand() * 0.55 + 0.15;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -190,11 +192,11 @@ export function createDemoBackgroundDataUrl(): string {
   }
 
   // Subtle horizon glow silhouette
-  const horizonGrad = ctx.createLinearGradient(0, 720, 0, 1080);
+  const horizonGrad = ctx.createLinearGradient(0, H * 0.66, 0, H);
   horizonGrad.addColorStop(0, 'rgba(9, 9, 11, 0)');
   horizonGrad.addColorStop(1, 'rgba(9, 9, 11, 0.65)');
   ctx.fillStyle = horizonGrad;
-  ctx.fillRect(0, 720, 1920, 360);
+  ctx.fillRect(0, H * 0.66, W, H * 0.34);
 
-  return canvas.toDataURL('image/jpeg', 0.92);
+  return canvas.toDataURL('image/png');
 }
