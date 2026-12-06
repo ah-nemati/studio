@@ -13,6 +13,7 @@ import {
   ASPECT_RATIOS,
   EXPORT_QUALITIES,
   getExportDimensions,
+  getTargetVideoBitrate,
 } from '../types/studio';
 import { OfflineSpectrumAnalyzer } from './audioFft';
 import { renderStudioFrame } from './canvasRenderer';
@@ -368,8 +369,8 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
   const refDims = ASPECT_RATIOS[aspectRatio];
   const outDims = getExportDimensions(aspectRatio, quality);
   const qualityCfg = EXPORT_QUALITIES[quality];
-  const fpsBoost = fps === 60 ? 1.35 : 1;
-  const targetVideoBitrate = Math.round(qualityCfg.videoBitsPerSecond * fpsBoost);
+  const hasMotion = backgroundConfig.kenBurns || backgroundConfig.showVisualizer;
+  const targetVideoBitrate = getTargetVideoBitrate(quality, fps, hasMotion);
   const targetAudioBitrate = qualityCfg.audioBitsPerSecond;
 
   const rawDuration = Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
@@ -597,7 +598,8 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     // 2. Render & encode every video frame deterministically (zero dropped frames, zero rate-control pixelation)
     const totalFrames = Math.max(1, Math.round(clipDuration * fps));
     const frameDurationUs = Math.round(1_000_000 / fps);
-    const keyFrameInterval = fps * 2;
+    // 5-second GOP dramatically cuts redundant keyframe size on lyric videos while preserving fast seeking
+    const keyFrameInterval = fps * 5;
     let lastProgressEmitMs = 0;
 
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {

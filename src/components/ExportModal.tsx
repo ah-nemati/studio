@@ -21,6 +21,7 @@ import type {
 import {
   EXPORT_QUALITIES,
   getExportDimensions,
+  getTargetVideoBitrate,
 } from '../types/studio';
 import { formatDurationMs, formatTimeDisplay } from '../utils/subtitleParser';
 
@@ -28,6 +29,7 @@ interface ExportModalProps {
   isOpen: boolean;
   progress: ExportProgress;
   aspectRatio: AspectRatioKey;
+  hasMotion: boolean;
   audioDuration: number;
   trimRange: TrimRange;
   settings: ExportSettings;
@@ -50,12 +52,13 @@ function formatBytes(bytes: number | null): string {
 function estimateSizeMb(
   quality: ExportQualityKey,
   fps: ExportFps,
+  hasMotion: boolean,
   durationSec: number,
 ): string {
   if (durationSec <= 0) return '0 MB';
   const cfg = EXPORT_QUALITIES[quality];
-  const fpsFactor = fps === 60 ? 1.35 : 1;
-  const totalBitsPerSec = cfg.videoBitsPerSecond * fpsFactor + cfg.audioBitsPerSecond;
+  const videoBps = getTargetVideoBitrate(quality, fps, hasMotion);
+  const totalBitsPerSec = videoBps + cfg.audioBitsPerSecond;
   const bytes = (totalBitsPerSec / 8) * durationSec;
   return `~${Math.max(0.2, bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -66,6 +69,7 @@ export function ExportModal({
   isOpen,
   progress,
   aspectRatio,
+  hasMotion,
   audioDuration,
   trimRange,
   settings,
@@ -215,7 +219,7 @@ export function ExportModal({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-zinc-200">Video Quality</span>
                   <span className="font-mono text-[11px] text-zinc-400">
-                    Est. {estimateSizeMb(settings.quality, settings.fps, activeClipDuration)}
+                    Max est. {estimateSizeMb(settings.quality, settings.fps, hasMotion, activeClipDuration)}
                   </span>
                 </div>
 

@@ -42,7 +42,10 @@ export interface ExportQualityConfig {
   badge: string;
   /** Scale factor relative to 1080p reference dimensions */
   scale: number;
-  videoBitsPerSecond: number;
+  /** Target video bitrate (bps) for static lyric videos (no Ken Burns / visualizer) */
+  staticVideoBitsPerSecond: number;
+  /** Target video bitrate (bps) when Ken Burns zoom or audio visualizer adds motion */
+  motionVideoBitsPerSecond: number;
   audioBitsPerSecond: number;
 }
 
@@ -52,7 +55,8 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '480p',
     badge: 'Fast / Compact',
     scale: 480 / 1080,
-    videoBitsPerSecond: 5_000_000,
+    staticVideoBitsPerSecond: 900_000,
+    motionVideoBitsPerSecond: 1_500_000,
     audioBitsPerSecond: 128_000,
   },
   '720p': {
@@ -60,26 +64,44 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
     label: '720p',
     badge: 'HD',
     scale: 720 / 1080,
-    videoBitsPerSecond: 10_000_000,
-    audioBitsPerSecond: 192_000,
+    staticVideoBitsPerSecond: 1_800_000,
+    motionVideoBitsPerSecond: 2_800_000,
+    audioBitsPerSecond: 128_000,
   },
   '1080p': {
     key: '1080p',
     label: '1080p',
     badge: 'Full HD',
     scale: 1,
-    videoBitsPerSecond: 18_000_000,
-    audioBitsPerSecond: 192_000,
+    staticVideoBitsPerSecond: 2_800_000,
+    motionVideoBitsPerSecond: 5_000_000,
+    audioBitsPerSecond: 160_000,
   },
   '1440p': {
     key: '1440p',
     label: '2K',
     badge: '1440p Ultra',
     scale: 1440 / 1080,
-    videoBitsPerSecond: 28_000_000,
-    audioBitsPerSecond: 256_000,
+    staticVideoBitsPerSecond: 5_000_000,
+    motionVideoBitsPerSecond: 8_500_000,
+    audioBitsPerSecond: 192_000,
   },
 };
+
+/**
+ * Computes balanced, content-aware video bitrate tuned for sharp lyric videos
+ * without unnecessary file-size bloat.
+ */
+export function getTargetVideoBitrate(
+  quality: ExportQualityKey,
+  fps: ExportFps,
+  hasMotion: boolean,
+): number {
+  const cfg = EXPORT_QUALITIES[quality];
+  const base = hasMotion ? cfg.motionVideoBitsPerSecond : cfg.staticVideoBitsPerSecond;
+  const fpsFactor = fps === 60 ? 1.25 : 1;
+  return Math.round(base * fpsFactor);
+}
 
 /**
  * Computes codec-safe (even-integer) export pixel dimensions for a given aspect ratio and quality.

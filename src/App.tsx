@@ -668,6 +668,7 @@ export function App() {
         isOpen={isExportModalOpen}
         progress={exportProgress}
         aspectRatio={aspectRatio}
+        hasMotion={backgroundConfig.kenBurns || backgroundConfig.showVisualizer}
         audioDuration={audioEngine.duration}
         trimRange={trimRange}
         settings={exportSettings}
