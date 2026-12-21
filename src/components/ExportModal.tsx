@@ -35,6 +35,7 @@ interface ExportModalProps {
   progress: ExportProgress;
   aspectRatio: AspectRatioKey;
   motionLevel: MotionLevel;
+  videoSummaryLabel?: string | null;
   audioDuration: number;
   trimRange: TrimRange;
   settings: ExportSettings;
@@ -82,6 +83,7 @@ export function ExportModal({
   progress,
   aspectRatio,
   motionLevel,
+  videoSummaryLabel,
   audioDuration,
   trimRange,
   settings,
@@ -491,7 +493,14 @@ export function ExportModal({
                   <p className="text-xs text-zinc-400">
                     Full song (<span className="font-mono text-zinc-200">00:00</span> →{' '}
                     <span className="font-mono text-zinc-200">{formatTimeDisplay(safeDur)}</span>).
-                    H.264 High Profile + AAC MP4 ready for Instagram &amp; YouTube.
+                    {videoSummaryLabel ? (
+                      <>
+                        {' '}
+                        <span className="text-sky-300">{videoSummaryLabel}.</span>
+                      </>
+                    ) : (
+                      ' H.264 High Profile + AAC MP4 ready for Instagram & YouTube.'
+                    )}
                   </p>
                 )}
               </div>

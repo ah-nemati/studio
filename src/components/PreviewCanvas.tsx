@@ -11,7 +11,7 @@ import type {
   TrackStyle,
 } from '../types/studio';
 import { ASPECT_RATIOS } from '../types/studio';
-import { renderStudioFrame } from '../utils/canvasRenderer';
+import { renderStudioFrame, type BackgroundVideoFrame } from '../utils/canvasRenderer';
 import { getActiveCue } from '../utils/subtitleParser';
 
 interface PreviewCanvasProps {
@@ -22,6 +22,9 @@ interface PreviewCanvasProps {
   isExporting: boolean;
   exportBadgeLabel?: string;
   backgroundImage: HTMLImageElement | null;
+  getBackgroundVideoFrame?: (songTime: number, isPlaying: boolean) => BackgroundVideoFrame | null;
+  videoFrameRevision?: number;
+  videoBadgeLabel?: string | null;
   backgroundConfig: BackgroundConfig;
   originalCues: SubtitleCue[];
   translationCues: SubtitleCue[];
@@ -65,6 +68,9 @@ export function PreviewCanvas({
   isExporting,
   exportBadgeLabel,
   backgroundImage,
+  getBackgroundVideoFrame,
+  videoFrameRevision = 0,
+  videoBadgeLabel,
   backgroundConfig,
   originalCues,
   translationCues,
@@ -144,6 +150,9 @@ export function PreviewCanvas({
     if (canvas.height !== dims.height) canvas.height = dims.height;
 
     const freqData = backgroundConfig.showVisualizer ? getFrequencyData() : null;
+    const videoFrame = getBackgroundVideoFrame
+      ? getBackgroundVideoFrame(currentTime, isPlaying)
+      : null;
 
     const { bounds } = renderStudioFrame({
       ctx,
@@ -151,6 +160,7 @@ export function PreviewCanvas({
       height: dims.height,
       currentTime,
       backgroundImage,
+      backgroundVideo: videoFrame,
       backgroundConfig,
       originalCues,
       translationCues,
@@ -168,11 +178,13 @@ export function PreviewCanvas({
     boundsRef.current = bounds;
   }, [
     isExporting,
+    isPlaying,
     canvasRef,
     dims.width,
     dims.height,
     currentTime,
     backgroundImage,
+    getBackgroundVideoFrame,
     backgroundConfig,
     originalCues,
     translationCues,
@@ -187,7 +199,7 @@ export function PreviewCanvas({
 
   useEffect(() => {
     drawNow();
-  }, [drawNow, fontsLoadedTick]);
+  }, [drawNow, fontsLoadedTick, videoFrameRevision]);
 
   useEffect(() => {
     if (!isPlaying || isExporting) return;
@@ -292,6 +304,14 @@ export function PreviewCanvas({
           <span className="font-mono text-[11px] text-zinc-500">
             {dims.width} × {dims.height}
           </span>
+          {videoBadgeLabel && (
+            <>
+              <span className="text-zinc-700">•</span>
+              <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+                {videoBadgeLabel}
+              </span>
+            </>
+          )}
           <span className="text-zinc-700">•</span>
           {showCenterSnapGuide ? (
             <span className="inline-flex items-center gap-1 font-medium text-sky-400">

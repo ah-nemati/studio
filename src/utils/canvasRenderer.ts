@@ -12,12 +12,24 @@ import {
   getCueFadeOpacity,
 } from './subtitleParser';
 
+export interface BackgroundVideoFrame {
+  primary: HTMLVideoElement | HTMLCanvasElement | ImageBitmap | null;
+  primaryWidth?: number;
+  primaryHeight?: number;
+  secondary?: HTMLVideoElement | HTMLCanvasElement | ImageBitmap | null;
+  secondaryWidth?: number;
+  secondaryHeight?: number;
+  /** 0..1 opacity of secondary drawn over primary */
+  blendAlpha?: number;
+}
+
 export interface RenderFrameParams {
   ctx: CanvasRenderingContext2D;
   width: number;
   height: number;
   currentTime: number;
   backgroundImage: HTMLImageElement | null;
+  backgroundVideo?: BackgroundVideoFrame | null;
   backgroundConfig: BackgroundConfig;
   originalCues: SubtitleCue[];
   translationCues: SubtitleCue[];
@@ -116,49 +128,149 @@ function wrapTextLines(
   return wrapped.length > 0 ? wrapped : [text.trim()];
 }
 
+interface ResolvedMediaSource {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+function resolveDrawableSource(
+  raw: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | ImageBitmap | null | undefined,
+  explicitWidth?: number,
+  explicitHeight?: number,
+): ResolvedMediaSource | null {
+  if (!raw) return null;
+
+  if (typeof HTMLImageElement !== 'undefined' && raw instanceof HTMLImageElement) {
+    if (!raw.complete || raw.naturalWidth <= 0 || raw.naturalHeight <= 0) return null;
+    return { source: raw, width: raw.naturalWidth, height: raw.naturalHeight };
+  }
+
+  if (typeof HTMLVideoElement !== 'undefined' && raw instanceof HTMLVideoElement) {
+    if (raw.readyState < 2 || raw.videoWidth <= 0 || raw.videoHeight <= 0) return null;
+    return { source: raw, width: raw.videoWidth, height: raw.videoHeight };
+  }
+
+  const w = explicitWidth ?? (raw as HTMLCanvasElement | ImageBitmap).width;
+  const h = explicitHeight ?? (raw as HTMLCanvasElement | ImageBitmap).height;
+  if (!w || !h || w <= 0 || h <= 0) return null;
+  return { source: raw, width: w, height: h };
+}
+
+function getKenBurnsTransform(
+  width: number,
+  height: number,
+  currentTime: number,
+  enabled: boolean,
+): { scale: number; panX: number; panY: number } {
+  if (!enabled) {
+    return { scale: 1, panX: 0, panY: 0 };
+  }
+  const cycleSeconds = 28;
+  const phase = (currentTime / cycleSeconds) * Math.PI * 2;
+  // Smoothly oscillates between 1.00 and 1.12 without jumps
+  return {
+    scale: 1 + 0.06 * (1 - Math.cos(phase)),
+    panX: Math.sin(phase * 0.5) * width * 0.018,
+    panY: Math.cos(phase * 0.5) * height * 0.012,
+  };
+}
+
+function drawFittedMedia(
+  ctx: CanvasRenderingContext2D,
+  media: ResolvedMediaSource,
+  width: number,
+  height: number,
+  mode: 'cover' | 'contain',
+  blurPx: number,
+  kenBurns: { scale: number; panX: number; panY: number },
+  alpha: number,
+): void {
+  if (alpha <= 0.001) return;
+
+  const blurMargin = blurPx > 0 ? blurPx * 3 : 0;
+  const targetW = mode === 'cover' ? width + blurMargin * 2 : width;
+  const targetH = mode === 'cover' ? height + blurMargin * 2 : height;
+  const fitScale =
+    mode === 'cover'
+      ? Math.max(targetW / media.width, targetH / media.height)
+      : Math.min(targetW / media.width, targetH / media.height);
+
+  const drawW = media.width * fitScale * kenBurns.scale;
+  const drawH = media.height * fitScale * kenBurns.scale;
+  const drawX = (width - drawW) / 2 + kenBurns.panX;
+  const drawY = (height - drawH) / 2 + kenBurns.panY;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
+  ctx.drawImage(media.source, drawX, drawY, drawW, drawH);
+  ctx.filter = 'none';
+  ctx.restore();
+}
+
 function drawBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   currentTime: number,
   image: HTMLImageElement | null,
+  videoFrame: BackgroundVideoFrame | null | undefined,
   config: BackgroundConfig,
 ): void {
   ctx.save();
 
-  if (image && image.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
-    // Cover-fit image with overscan margin when Gaussian blur is active to eliminate edge bleed
-    const blurMargin = config.blur > 0 ? config.blur * 3 : 0;
-    const targetW = width + blurMargin * 2;
-    const targetH = height + blurMargin * 2;
+  const primaryVideo = resolveDrawableSource(
+    videoFrame?.primary,
+    videoFrame?.primaryWidth,
+    videoFrame?.primaryHeight,
+  );
+  const secondaryVideo = primaryVideo
+    ? resolveDrawableSource(
+        videoFrame?.secondary,
+        videoFrame?.secondaryWidth,
+        videoFrame?.secondaryHeight,
+      )
+    : null;
+  const blendAlpha = secondaryVideo ? Math.max(0, Math.min(1, videoFrame?.blendAlpha ?? 0)) : 0;
 
-    const coverScale = Math.max(targetW / image.naturalWidth, targetH / image.naturalHeight);
+  const fallbackImage = primaryVideo ? null : resolveDrawableSource(image);
+  const primaryMedia = primaryVideo ?? fallbackImage;
 
-    // Subtle slow Ken Burns zoom + gentle pan driven deterministically by currentTime
-    let kenBurnsScale = 1;
-    let panX = 0;
-    let panY = 0;
-    if (config.kenBurns) {
-      const cycleSeconds = 28;
-      const phase = (currentTime / cycleSeconds) * Math.PI * 2;
-      // Smoothly oscillates between 1.00 and 1.12 without jumps
-      kenBurnsScale = 1 + 0.06 * (1 - Math.cos(phase));
-      panX = Math.sin(phase * 0.5) * width * 0.018;
-      panY = Math.cos(phase * 0.5) * height * 0.012;
+  if (primaryMedia) {
+    const kenBurns = getKenBurnsTransform(width, height, currentTime, config.kenBurns);
+
+    if (config.fit === 'contain') {
+      // Blurred cover backdrop fills letterboxing cleanly on aspect-ratio mismatches
+      const backdropBlur = Math.max(20, config.blur);
+      drawFittedMedia(ctx, primaryMedia, width, height, 'cover', backdropBlur, { scale: 1.06, panX: 0, panY: 0 }, 1);
+      if (secondaryVideo && blendAlpha > 0.001) {
+        drawFittedMedia(
+          ctx,
+          secondaryVideo,
+          width,
+          height,
+          'cover',
+          backdropBlur,
+          { scale: 1.06, panX: 0, panY: 0 },
+          blendAlpha,
+        );
+      }
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(0, 0, width, height);
+
+      drawFittedMedia(ctx, primaryMedia, width, height, 'contain', config.blur, kenBurns, 1);
+      if (secondaryVideo && blendAlpha > 0.001) {
+        drawFittedMedia(ctx, secondaryVideo, width, height, 'contain', config.blur, kenBurns, blendAlpha);
+      }
+    } else {
+      drawFittedMedia(ctx, primaryMedia, width, height, 'cover', config.blur, kenBurns, 1);
+      if (secondaryVideo && blendAlpha > 0.001) {
+        drawFittedMedia(ctx, secondaryVideo, width, height, 'cover', config.blur, kenBurns, blendAlpha);
+      }
     }
-
-    const drawW = image.naturalWidth * coverScale * kenBurnsScale;
-    const drawH = image.naturalHeight * coverScale * kenBurnsScale;
-    const drawX = (width - drawW) / 2 + panX;
-    const drawY = (height - drawH) / 2 + panY;
-
-    if (config.blur > 0) {
-      ctx.filter = `blur(${config.blur}px)`;
-    }
-    ctx.drawImage(image, drawX, drawY, drawW, drawH);
-    ctx.filter = 'none';
   } else {
-    // Sleek dark-mode studio backdrop fallback when no image is loaded
+    // Sleek dark-mode studio backdrop fallback when no photo or video is loaded
     const grad = ctx.createLinearGradient(0, 0, width, height);
     grad.addColorStop(0, '#09090b');
     grad.addColorStop(0.5, '#111322');
@@ -473,6 +585,7 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
     height,
     currentTime,
     backgroundImage,
+    backgroundVideo,
     backgroundConfig,
     originalCues,
     translationCues,
@@ -493,8 +606,8 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
   ctx.imageSmoothingQuality = 'high';
   ctx.scale(scaleX, scaleY);
 
-  // 1. Background image (cover-fit + Ken Burns + blur + dim overlay)
-  drawBackground(ctx, width, height, currentTime, backgroundImage, backgroundConfig);
+  // 1. Background video or image (cover/contain + Ken Burns + blur + dim overlay)
+  drawBackground(ctx, width, height, currentTime, backgroundImage, backgroundVideo, backgroundConfig);
 
   // 2. Optional subtle audio frequency bar visualizer
   if (backgroundConfig.showVisualizer) {

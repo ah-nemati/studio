@@ -1,11 +1,16 @@
 import { useRef } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   AudioWaveform,
   ChevronRight,
+  Film,
   Image as ImageIcon,
   Music,
   Palette,
+  PauseCircle,
+  Repeat,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -13,9 +18,13 @@ import {
 } from 'lucide-react';
 import type {
   BackgroundConfig,
+  BackgroundMediaType,
   FontFamilyOption,
   MediaFileInfo,
+  MediaFitMode,
   TrackStyle,
+  VideoBackgroundConfig,
+  VideoLoopMode,
 } from '../types/studio';
 import {
   DEFAULT_ORIGINAL_STYLE,
@@ -23,17 +32,33 @@ import {
   FONT_OPTIONS,
 } from '../types/studio';
 import { formatTimeDisplay } from '../utils/subtitleParser';
+import {
+  getMaxCrossfadeForDuration,
+  getVideoLoopStats,
+  MIN_VIDEO_CLIP_SECONDS,
+  resolveVideoBounds,
+} from '../utils/videoTimeline';
 
 export type InspectorSection = 'media' | 'style';
 
 interface SidebarControlsProps {
   section: InspectorSection;
+  backgroundMode: BackgroundMediaType;
+  onBackgroundModeChange: (mode: BackgroundMediaType) => void;
   backgroundInfo: MediaFileInfo | null;
   backgroundPreviewUrl: string | null;
   backgroundConfig: BackgroundConfig;
   onBackgroundUpload: (file: File) => void;
   onBackgroundRemove: () => void;
   onBackgroundConfigChange: (patch: Partial<BackgroundConfig>) => void;
+  videoInfo: MediaFileInfo | null;
+  videoPreviewUrl: string | null;
+  videoDuration: number;
+  videoError: string | null;
+  videoConfig: VideoBackgroundConfig;
+  onVideoUpload: (file: File) => void;
+  onVideoRemove: () => void;
+  onVideoConfigChange: (patch: Partial<VideoBackgroundConfig>) => void;
   audioInfo: MediaFileInfo | null;
   audioDuration: number;
   onAudioUpload: (file: File) => void;
@@ -321,14 +346,57 @@ function TrackStyleFields({ style, onChange, disabled }: StyleFieldsProps) {
   );
 }
 
+const LOOP_MODE_OPTIONS: {
+  key: VideoLoopMode;
+  label: string;
+  title: string;
+  Icon: typeof Repeat;
+}[] = [
+  {
+    key: 'loop',
+    label: 'Loop',
+    title: 'Repeat clip seamlessly across the entire song',
+    Icon: Repeat,
+  },
+  {
+    key: 'pingpong',
+    label: 'Boomerang',
+    title: 'Play forward then reverse to eliminate jump cuts',
+    Icon: ArrowLeftRight,
+  },
+  {
+    key: 'hold',
+    label: 'Freeze',
+    title: 'Play clip once, then hold the last frame',
+    Icon: PauseCircle,
+  },
+];
+
+const SPEED_PRESETS = [0.5, 1, 1.5];
+
+function isVideoFile(file: File): boolean {
+  if (file.type.startsWith('video/')) return true;
+  return /\.(mp4|webm|mov|m4v|mkv|ogv)$/i.test(file.name);
+}
+
 export function SidebarControls({
   section,
+  backgroundMode,
+  onBackgroundModeChange,
   backgroundInfo,
   backgroundPreviewUrl,
   backgroundConfig,
   onBackgroundUpload,
   onBackgroundRemove,
   onBackgroundConfigChange,
+  videoInfo,
+  videoPreviewUrl,
+  videoDuration,
+  videoError,
+  videoConfig,
+  onVideoUpload,
+  onVideoRemove,
+  onVideoConfigChange,
   audioInfo,
   audioDuration,
   onAudioUpload,
@@ -342,9 +410,46 @@ export function SidebarControls({
   disabled,
 }: SidebarControlsProps) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
 
   if (section === 'media') {
+    const resolvedVideo = resolveVideoBounds(videoDuration, videoConfig);
+    const hasCustomVideoTrim =
+      videoDuration > 0 &&
+      (resolvedVideo.clipStart > 0.05 || resolvedVideo.maxSafeTime - resolvedVideo.clipEnd > 0.08);
+    const maxCrossfade = getMaxCrossfadeForDuration(resolvedVideo.clipDuration);
+    const loopStats = getVideoLoopStats(audioDuration, videoConfig, videoDuration);
+    const maxStartOffset = Math.max(0, audioDuration - 0.5);
+
+    const handleBackgroundFilePicked = (file: File) => {
+      if (isVideoFile(file)) {
+        onVideoUpload(file);
+      } else {
+        onBackgroundUpload(file);
+      }
+    };
+
+    const nudgeVideoTrim = (edge: 'start' | 'end', delta: number) => {
+      if (resolvedVideo.maxSafeTime <= MIN_VIDEO_CLIP_SECONDS) return;
+      if (edge === 'start') {
+        const nextStart = Math.max(
+          0,
+          Math.min(resolvedVideo.clipEnd - MIN_VIDEO_CLIP_SECONDS, resolvedVideo.clipStart + delta),
+        );
+        onVideoConfigChange({ trimStart: Number(nextStart.toFixed(1)) });
+      } else {
+        const nextEnd = Math.min(
+          resolvedVideo.maxSafeTime,
+          Math.max(resolvedVideo.clipStart + MIN_VIDEO_CLIP_SECONDS, resolvedVideo.clipEnd + delta),
+        );
+        onVideoConfigChange({ trimEnd: Number(nextEnd.toFixed(1)) });
+      }
+    };
+
+    const activeMediaLoaded =
+      backgroundMode === 'video' ? Boolean(videoInfo) : Boolean(backgroundInfo);
+
     return (
       <div className="studio-scroll flex flex-1 flex-col gap-5 overflow-y-auto p-5">
         {/* Audio Upload Card */}
@@ -401,72 +506,436 @@ export function SidebarControls({
           </button>
         </section>
 
-        {/* Background Image Card */}
+        {/* Background Media Card (Photo or Video Clip) */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-              <ImageIcon className="h-4 w-4 text-sky-400" />
-              Background Image
+              {backgroundMode === 'video' ? (
+                <Film className="h-4 w-4 text-sky-400" />
+              ) : (
+                <ImageIcon className="h-4 w-4 text-sky-400" />
+              )}
+              Background
             </h2>
-            {backgroundInfo && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={onBackgroundRemove}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-white/5 hover:text-rose-400 disabled:opacity-40"
+
+            <div className="flex items-center gap-1.5">
+              <div
+                role="group"
+                aria-label="Background media type"
+                className="flex items-center gap-0.5 rounded-lg bg-black/40 p-0.5"
               >
-                <Trash2 className="h-3 w-3" />
-                Remove
-              </button>
-            )}
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={backgroundMode === 'image'}
+                  onClick={() => onBackgroundModeChange('image')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
+                    backgroundMode === 'image'
+                      ? 'bg-white/15 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <ImageIcon className="h-3 w-3" />
+                  Photo
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={backgroundMode === 'video'}
+                  onClick={() => onBackgroundModeChange('video')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
+                    backgroundMode === 'video'
+                      ? 'bg-sky-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Film className="h-3 w-3" />
+                  Video
+                </button>
+              </div>
+
+              {activeMediaLoaded && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={backgroundMode === 'video' ? onVideoRemove : onBackgroundRemove}
+                  aria-label={backgroundMode === 'video' ? 'Remove background video' : 'Remove background photo'}
+                  title="Remove"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/5 hover:text-rose-400 disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           <input
             ref={imageInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+            accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.m4v"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) onBackgroundUpload(file);
+              if (file) handleBackgroundFilePicked(file);
               e.target.value = '';
             }}
           />
 
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => imageInputRef.current?.click()}
-            className="group flex w-full items-center gap-3.5 rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-3.5 text-left transition hover:border-sky-400/60 hover:bg-white/[0.045] disabled:opacity-50"
-          >
-            {backgroundPreviewUrl ? (
-              <img
-                src={backgroundPreviewUrl}
-                alt="Background preview"
-                className="h-12 w-16 shrink-0 rounded-xl border border-white/10 object-cover"
-              />
-            ) : (
-              <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-white/5 text-zinc-400 group-hover:text-sky-400">
-                <Upload className="h-5 w-5" />
-              </div>
-            )}
+          <input
+            ref={videoInputRef}
+            type="file"
+            accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v,image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleBackgroundFilePicked(file);
+              e.target.value = '';
+            }}
+          />
 
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium text-zinc-100">
-                {backgroundInfo ? backgroundInfo.name : 'Choose a background photo'}
+          {backgroundMode === 'video' ? (
+            <>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => videoInputRef.current?.click()}
+                className="group flex w-full items-center gap-3.5 rounded-2xl border border-dashed border-sky-400/30 bg-sky-500/[0.04] p-3.5 text-left transition hover:border-sky-400/70 hover:bg-sky-500/[0.08] disabled:opacity-50"
+              >
+                {videoPreviewUrl ? (
+                  <video
+                    key={videoPreviewUrl}
+                    src={videoPreviewUrl}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="h-12 w-16 shrink-0 rounded-xl border border-white/10 bg-black object-cover"
+                  />
+                ) : (
+                  <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                    <Film className="h-5 w-5" />
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium text-zinc-100">
+                    {videoInfo ? videoInfo.name : 'Choose a short video clip'}
+                  </div>
+                  <div className="mt-0.5 text-xs text-zinc-400">
+                    {videoInfo && videoDuration > 0
+                      ? `${formatTimeDisplay(videoDuration, true)}${
+                          videoInfo.width && videoInfo.height
+                            ? ` • ${videoInfo.width}×${videoInfo.height}`
+                            : ''
+                        } • Click to replace`
+                      : 'MP4, WebM, or MOV — loops over your song'}
+                  </div>
+                </div>
+              </button>
+
+              {videoError && (
+                <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{videoError}</span>
+                </div>
+              )}
+
+              {/* Video Clip Editor Panel */}
+              {videoInfo && videoDuration > 0 && (
+                <div className="space-y-4 rounded-2xl border border-sky-400/20 bg-sky-500/[0.03] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-zinc-200">Video Clip Edit</h3>
+                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                      {loopStats.summaryLabel}
+                    </span>
+                  </div>
+
+                  {/* Loop / Boomerang / Freeze Mode */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-medium text-zinc-400">Repeat Mode</span>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-black/40 p-1">
+                      {LOOP_MODE_OPTIONS.map(({ key, label, title, Icon }) => {
+                        const active = videoConfig.loopMode === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            disabled={disabled}
+                            title={title}
+                            aria-pressed={active}
+                            onClick={() => onVideoConfigChange({ loopMode: key })}
+                            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                              active
+                                ? 'bg-sky-500 text-zinc-950 shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Video Clip Trim (In / Out) */}
+                  <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300">Clip Trim</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-sky-300">
+                          {resolvedVideo.clipDuration.toFixed(1)}s clip
+                        </span>
+                        {hasCustomVideoTrim && (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() =>
+                              onVideoConfigChange({
+                                trimStart: 0,
+                                trimEnd: Number(videoDuration.toFixed(2)),
+                              })
+                            }
+                            className="text-[10px] font-medium text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-zinc-400">Start</span>
+                          <span className="font-mono tabular-nums text-zinc-200">
+                            {formatTimeDisplay(resolvedVideo.clipStart, true)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(0, resolvedVideo.clipEnd - MIN_VIDEO_CLIP_SECONDS)}
+                          step={0.1}
+                          value={resolvedVideo.clipStart}
+                          disabled={disabled}
+                          aria-label="Video clip start time"
+                          onChange={(e) =>
+                            onVideoConfigChange({ trimStart: Number(e.target.value) })
+                          }
+                          className="studio-slider w-full"
+                        />
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => nudgeVideoTrim('start', -0.5)}
+                            className="flex-1 rounded-md bg-white/[0.06] py-0.5 font-mono text-[10px] text-zinc-300 hover:bg-white/10 disabled:opacity-40"
+                          >
+                            -0.5s
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => nudgeVideoTrim('start', 0.5)}
+                            className="flex-1 rounded-md bg-white/[0.06] py-0.5 font-mono text-[10px] text-zinc-300 hover:bg-white/10 disabled:opacity-40"
+                          >
+                            +0.5s
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-zinc-400">End</span>
+                          <span className="font-mono tabular-nums text-zinc-200">
+                            {formatTimeDisplay(resolvedVideo.clipEnd, true)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={Math.min(
+                            resolvedVideo.maxSafeTime,
+                            resolvedVideo.clipStart + MIN_VIDEO_CLIP_SECONDS,
+                          )}
+                          max={Math.max(MIN_VIDEO_CLIP_SECONDS, resolvedVideo.maxSafeTime)}
+                          step={0.1}
+                          value={resolvedVideo.clipEnd}
+                          disabled={disabled}
+                          aria-label="Video clip end time"
+                          onChange={(e) =>
+                            onVideoConfigChange({ trimEnd: Number(e.target.value) })
+                          }
+                          className="studio-slider w-full"
+                        />
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => nudgeVideoTrim('end', -0.5)}
+                            className="flex-1 rounded-md bg-white/[0.06] py-0.5 font-mono text-[10px] text-zinc-300 hover:bg-white/10 disabled:opacity-40"
+                          >
+                            -0.5s
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => nudgeVideoTrim('end', 0.5)}
+                            className="flex-1 rounded-md bg-white/[0.06] py-0.5 font-mono text-[10px] text-zinc-300 hover:bg-white/10 disabled:opacity-40"
+                          >
+                            +0.5s
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Speed */}
+                  <div className="space-y-2 border-t border-white/[0.06] pt-3">
+                    <SliderRow
+                      label="Clip Speed"
+                      valueLabel={`${videoConfig.playbackRate.toFixed(2)}×`}
+                      value={videoConfig.playbackRate}
+                      min={0.25}
+                      max={2}
+                      step={0.05}
+                      disabled={disabled}
+                      onChange={(playbackRate) => onVideoConfigChange({ playbackRate })}
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {SPEED_PRESETS.map((rate) => {
+                        const active = Math.abs(videoConfig.playbackRate - rate) < 0.02;
+                        return (
+                          <button
+                            key={rate}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onVideoConfigChange({ playbackRate: rate })}
+                            className={`rounded-lg py-1 font-mono text-[11px] font-semibold transition disabled:opacity-40 ${
+                              active
+                                ? 'bg-white/15 text-white'
+                                : 'bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
+                            }`}
+                          >
+                            {rate}×
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Loop Crossfade (for Loop mode) */}
+                  {videoConfig.loopMode === 'loop' && maxCrossfade > 0 && (
+                    <div className="border-t border-white/[0.06] pt-3">
+                      <SliderRow
+                        label="Loop Crossfade"
+                        valueLabel={
+                          videoConfig.crossfade > 0.02
+                            ? `${videoConfig.crossfade.toFixed(2)}s`
+                            : 'Off'
+                        }
+                        value={Math.min(videoConfig.crossfade, maxCrossfade)}
+                        min={0}
+                        max={maxCrossfade}
+                        step={0.05}
+                        disabled={disabled}
+                        onChange={(crossfade) => onVideoConfigChange({ crossfade })}
+                      />
+                    </div>
+                  )}
+
+                  {/* Start Offset on Song Timeline */}
+                  {maxStartOffset > 0.5 && (
+                    <div className="space-y-1 border-t border-white/[0.06] pt-3">
+                      <SliderRow
+                        label="Start on Song"
+                        valueLabel={
+                          videoConfig.startOffset > 0.05
+                            ? formatTimeDisplay(videoConfig.startOffset, true)
+                            : '00:00 (Start)'
+                        }
+                        value={Math.min(videoConfig.startOffset, maxStartOffset)}
+                        min={0}
+                        max={maxStartOffset}
+                        step={0.5}
+                        disabled={disabled}
+                        onChange={(startOffset) => onVideoConfigChange({ startOffset })}
+                      />
+                      {videoConfig.startOffset > 0.05 && (
+                        <p className="text-[10px] text-zinc-500">
+                          Holds first frame until {formatTimeDisplay(videoConfig.startOffset, true)}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <p className="border-t border-white/[0.06] pt-2.5 text-[10px] text-zinc-500">
+                    Clip&apos;s original audio is muted automatically so your song stays clean.
+                  </p>
+                </div>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => imageInputRef.current?.click()}
+              className="group flex w-full items-center gap-3.5 rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-3.5 text-left transition hover:border-sky-400/60 hover:bg-white/[0.045] disabled:opacity-50"
+            >
+              {backgroundPreviewUrl ? (
+                <img
+                  src={backgroundPreviewUrl}
+                  alt="Background preview"
+                  className="h-12 w-16 shrink-0 rounded-xl border border-white/10 object-cover"
+                />
+              ) : (
+                <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-xl bg-white/5 text-zinc-400 group-hover:text-sky-400">
+                  <Upload className="h-5 w-5" />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium text-zinc-100">
+                  {backgroundInfo ? backgroundInfo.name : 'Choose a photo or video'}
+                </div>
+                <div className="mt-0.5 text-xs text-zinc-400">
+                  {backgroundInfo?.isDemo
+                    ? 'Demo artwork (click to replace)'
+                    : 'JPG, PNG, WebP — or MP4/WebM'}
+                </div>
               </div>
-              <div className="mt-0.5 text-xs text-zinc-400">
-                {backgroundInfo?.isDemo
-                  ? 'Demo artwork (click to replace)'
-                  : 'JPG, PNG, or WebP'}
-              </div>
-            </div>
-          </button>
+            </button>
+          )}
         </section>
 
         {/* Clean Visual Adjustments */}
         <section className="space-y-4 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4">
           <h3 className="text-xs font-semibold text-zinc-300">Background &amp; Motion</h3>
+
+          {/* Framing: Cover vs Contain (Blur BG) */}
+          <div className="space-y-1.5">
+            <span className="text-xs text-zinc-400">Framing</span>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/40 p-1">
+              {([
+                { key: 'cover', label: 'Fill (Cover)' },
+                { key: 'contain', label: 'Fit (Blur BG)' },
+              ] as { key: MediaFitMode; label: string }[]).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={backgroundConfig.fit === opt.key}
+                  onClick={() => onBackgroundConfigChange({ fit: opt.key })}
+                  className={`rounded-lg py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                    backgroundConfig.fit === opt.key
+                      ? 'bg-white/15 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <SliderRow
             label="Overlay Darkness"

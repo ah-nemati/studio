@@ -86,8 +86,29 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
   },
 };
 
-export function getMotionLevel(config: BackgroundConfig): MotionLevel {
-  if (config.kenBurns) return 'full';
+export type BackgroundMediaType = 'image' | 'video';
+
+export type VideoLoopMode = 'loop' | 'pingpong' | 'hold';
+
+export type MediaFitMode = 'cover' | 'contain';
+
+export interface VideoBackgroundConfig {
+  /** Trim start within the uploaded video clip (seconds) */
+  trimStart: number;
+  /** Trim end within the uploaded video clip (seconds; 0 means full duration) */
+  trimEnd: number;
+  /** Playback speed multiplier (0.25 to 2.0) */
+  playbackRate: number;
+  /** How a shorter video clip fills a longer song */
+  loopMode: VideoLoopMode;
+  /** Crossfade dissolve duration at loop seam in seconds (used in 'loop' mode) */
+  crossfade: number;
+  /** Song timeline offset (seconds) before the video starts playing (holds first frame before offset) */
+  startOffset: number;
+}
+
+export function getMotionLevel(config: BackgroundConfig, hasVideo = false): MotionLevel {
+  if (hasVideo || config.kenBurns) return 'full';
   if (config.showVisualizer) return 'visualizer';
   return 'static';
 }
@@ -233,6 +254,8 @@ export interface BackgroundConfig {
   kenBurns: boolean;
   /** Optional audio frequency bar visualizer */
   showVisualizer: boolean;
+  /** Framing mode: cover fills frame, contain keeps full media over a blurred backdrop */
+  fit: MediaFitMode;
 }
 
 export interface MediaFileInfo {
@@ -241,6 +264,7 @@ export interface MediaFileInfo {
   isDemo?: boolean;
   width?: number;
   height?: number;
+  duration?: number;
 }
 
 export type ExportStatus =
@@ -311,6 +335,16 @@ export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
   blur: 0,
   kenBurns: false,
   showVisualizer: true,
+  fit: 'cover',
+};
+
+export const DEFAULT_VIDEO_BACKGROUND_CONFIG: VideoBackgroundConfig = {
+  trimStart: 0,
+  trimEnd: 0,
+  playbackRate: 1,
+  loopMode: 'loop',
+  crossfade: 0,
+  startOffset: 0,
 };
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {

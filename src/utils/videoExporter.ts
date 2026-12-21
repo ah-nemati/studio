@@ -9,16 +9,25 @@ import type {
   SubtitleCue,
   TrackPositions,
   TrackStyle,
+  VideoBackgroundConfig,
 } from '../types/studio';
 import {
   ASPECT_RATIOS,
+  DEFAULT_VIDEO_BACKGROUND_CONFIG,
   getExportDimensions,
   getMotionLevel,
   getTargetAudioBitrate,
   getTargetVideoBitrate,
 } from '../types/studio';
+import { syncVideoDecksToSongTime } from '../hooks/useBackgroundVideo';
 import { OfflineSpectrumAnalyzer } from './audioFft';
-import { renderStudioFrame } from './canvasRenderer';
+import { renderStudioFrame, type BackgroundVideoFrame } from './canvasRenderer';
+import {
+  resolveVideoBounds,
+  resolveVideoPlaybackSample,
+  seekVideoElement,
+  waitForVideoReady,
+} from './videoTimeline';
 
 export interface VideoExportOptions {
   canvas: HTMLCanvasElement;
@@ -37,6 +46,9 @@ export interface VideoExportOptions {
   /** Trim end in seconds (defaults to audio duration) */
   trimEnd: number;
   backgroundImage: HTMLImageElement | null;
+  backgroundVideoBlob?: Blob | null;
+  backgroundVideoDuration?: number;
+  videoConfig?: VideoBackgroundConfig;
   backgroundConfig: BackgroundConfig;
   originalCues: SubtitleCue[];
   translationCues: SubtitleCue[];
@@ -145,6 +157,251 @@ function seekAudioTo(audio: HTMLAudioElement, targetSec: number): Promise<void> 
 
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function createHiddenExportVideo(src: string): HTMLVideoElement {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.style.position = 'fixed';
+  video.style.left = '-99999px';
+  video.style.top = '0';
+  video.style.width = '2px';
+  video.style.height = '2px';
+  video.style.opacity = '0.001';
+  video.style.pointerEvents = 'none';
+  video.src = src;
+  document.body.appendChild(video);
+  video.load();
+  return video;
+}
+
+const MAX_BOOMERANG_CACHE_FRAMES = 360;
+const MAX_BOOMERANG_CACHE_BYTES = 80 * 1024 * 1024;
+
+class ExportVideoSampler {
+  private readonly blobUrl: string;
+  private readonly config: VideoBackgroundConfig;
+  private readonly fallbackDuration: number;
+  private readonly outDims: { width: number; height: number };
+  private readonly fps: ExportFps;
+
+  private primary: HTMLVideoElement | null = null;
+  private secondary: HTMLVideoElement | null = null;
+  private duration = 0;
+  private lastPrimaryTime = Number.NaN;
+  private lastSecondaryTime = Number.NaN;
+
+  private cachedFrames: Blob[] | null = null;
+  private cachedWidth = 0;
+  private cachedHeight = 0;
+  private lastCachedIdx = -1;
+  private lastBitmap: ImageBitmap | null = null;
+
+  constructor(
+    videoBlob: Blob,
+    fallbackDuration: number,
+    config: VideoBackgroundConfig,
+    outDims: { width: number; height: number },
+    fps: ExportFps,
+  ) {
+    this.blobUrl = URL.createObjectURL(videoBlob);
+    this.fallbackDuration = fallbackDuration;
+    this.config = config;
+    this.outDims = outDims;
+    this.fps = fps;
+  }
+
+  getVideoDuration(): number {
+    return this.duration;
+  }
+
+  getPrimaryElement(): HTMLVideoElement | null {
+    return this.primary;
+  }
+
+  getSecondaryElement(): HTMLVideoElement | null {
+    return this.secondary;
+  }
+
+  async init(
+    buildPingPongCache: boolean,
+    isCancelled: () => boolean,
+    onCacheProgress?: (fraction: number) => void,
+  ): Promise<void> {
+    this.primary = createHiddenExportVideo(this.blobUrl);
+    await waitForVideoReady(this.primary, 6000);
+    if (isCancelled()) return;
+
+    this.duration =
+      Number.isFinite(this.primary.duration) && this.primary.duration > 0
+        ? this.primary.duration
+        : this.fallbackDuration;
+
+    const bounds = resolveVideoBounds(this.duration, this.config);
+    const needsSecondary = this.config.loopMode === 'loop' && bounds.effectiveCrossfade > 0;
+    if (needsSecondary) {
+      this.secondary = createHiddenExportVideo(this.blobUrl);
+      await waitForVideoReady(this.secondary, 6000);
+      if (isCancelled()) return;
+    }
+
+    // Build a fast forward-decoded JPEG frame cache for boomerang export so reverse halves
+    // never suffer slow backwards H.264 GOP re-decoding on every frame.
+    if (buildPingPongCache && this.config.loopMode === 'pingpong' && this.duration > 0) {
+      await this.tryBuildPingPongCache(bounds.clipStart, bounds.clipEnd, bounds.clipDuration, bounds.playbackRate, isCancelled, onCacheProgress);
+    }
+  }
+
+  private async tryBuildPingPongCache(
+    clipStart: number,
+    clipEnd: number,
+    clipDuration: number,
+    playbackRate: number,
+    isCancelled: () => boolean,
+    onCacheProgress?: (fraction: number) => void,
+  ): Promise<void> {
+    const video = this.primary;
+    if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) return;
+
+    const effectiveClipDuration = clipDuration / playbackRate;
+    const rawFrameCount = Math.max(2, Math.round(effectiveClipDuration * this.fps));
+    const frameCount = Math.min(MAX_BOOMERANG_CACHE_FRAMES, rawFrameCount);
+    if (rawFrameCount > MAX_BOOMERANG_CACHE_FRAMES && clipDuration > 18) {
+      // Very long clip — skip cache and seek directly to preserve memory
+      return;
+    }
+
+    const scale = Math.min(
+      1,
+      Math.max(this.outDims.width, this.outDims.height) /
+        Math.max(video.videoWidth, video.videoHeight),
+    );
+    const w = Math.max(2, Math.round(video.videoWidth * scale));
+    const h = Math.max(2, Math.round(video.videoHeight * scale));
+
+    const scratch = document.createElement('canvas');
+    scratch.width = w;
+    scratch.height = h;
+    const sCtx = scratch.getContext('2d', { alpha: false });
+    if (!sCtx) return;
+
+    const frames: Blob[] = [];
+    let totalBytes = 0;
+
+    try {
+      for (let i = 0; i < frameCount; i++) {
+        if (isCancelled()) return;
+        const frac = frameCount > 1 ? i / (frameCount - 1) : 0;
+        const targetTime = clipStart + frac * (clipEnd - clipStart);
+        await seekVideoElement(video, targetTime, 600);
+        if (isCancelled()) return;
+
+        sCtx.drawImage(video, 0, 0, w, h);
+        const blob = await new Promise<Blob | null>((resolve) =>
+          scratch.toBlob((b) => resolve(b), 'image/jpeg', 0.94),
+        );
+        if (!blob) {
+          return;
+        }
+        totalBytes += blob.size;
+        if (totalBytes > MAX_BOOMERANG_CACHE_BYTES) {
+          // Gracefully fall back to direct seeking if clip exceeds memory budget
+          return;
+        }
+        frames.push(blob);
+        onCacheProgress?.((i + 1) / frameCount);
+      }
+
+      this.cachedFrames = frames;
+      this.cachedWidth = w;
+      this.cachedHeight = h;
+    } finally {
+      scratch.width = 0;
+      scratch.height = 0;
+    }
+  }
+
+  async getFrameAt(songTime: number): Promise<BackgroundVideoFrame | null> {
+    if (!this.primary || this.duration <= 0) return null;
+
+    const sample = resolveVideoPlaybackSample(songTime, this.config, this.duration);
+
+    if (this.cachedFrames && this.cachedFrames.length > 0) {
+      const { clipStart, clipDuration } = sample.bounds;
+      const frac = Math.max(0, Math.min(1, (sample.primaryTime - clipStart) / clipDuration));
+      const idx = Math.round(frac * (this.cachedFrames.length - 1));
+
+      if (idx !== this.lastCachedIdx || !this.lastBitmap) {
+        const nextBitmap = await createImageBitmap(this.cachedFrames[idx]);
+        this.lastBitmap?.close();
+        this.lastBitmap = nextBitmap;
+        this.lastCachedIdx = idx;
+      }
+
+      return {
+        primary: this.lastBitmap,
+        primaryWidth: this.cachedWidth,
+        primaryHeight: this.cachedHeight,
+      };
+    }
+
+    const seekTasks: Promise<void>[] = [];
+    if (Number.isNaN(this.lastPrimaryTime) || Math.abs(sample.primaryTime - this.lastPrimaryTime) >= 0.008) {
+      this.lastPrimaryTime = sample.primaryTime;
+      seekTasks.push(seekVideoElement(this.primary, sample.primaryTime, 600));
+    }
+
+    const useCrossfade = sample.secondaryTime !== null && this.secondary !== null;
+    if (useCrossfade && this.secondary && sample.secondaryTime !== null) {
+      if (
+        Number.isNaN(this.lastSecondaryTime) ||
+        Math.abs(sample.secondaryTime - this.lastSecondaryTime) >= 0.008
+      ) {
+        this.lastSecondaryTime = sample.secondaryTime;
+        seekTasks.push(seekVideoElement(this.secondary, sample.secondaryTime, 600));
+      }
+    }
+
+    if (seekTasks.length > 0) {
+      await Promise.all(seekTasks);
+    }
+
+    if (useCrossfade && this.secondary && this.secondary.readyState >= 2) {
+      return {
+        primary: this.primary,
+        secondary: this.secondary,
+        blendAlpha: sample.blendAlpha,
+      };
+    }
+
+    return { primary: this.primary };
+  }
+
+  dispose(): void {
+    this.lastBitmap?.close();
+    this.lastBitmap = null;
+    this.cachedFrames = null;
+    this.lastCachedIdx = -1;
+
+    if (this.primary) {
+      this.primary.pause();
+      this.primary.removeAttribute('src');
+      this.primary.load();
+      this.primary.remove();
+      this.primary = null;
+    }
+    if (this.secondary) {
+      this.secondary.pause();
+      this.secondary.removeAttribute('src');
+      this.secondary.load();
+      this.secondary.remove();
+      this.secondary = null;
+    }
+
+    URL.revokeObjectURL(this.blobUrl);
+  }
 }
 
 interface WebCodecsPlan {
@@ -345,6 +602,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
   let activeExportCanvas: HTMLCanvasElement | null = null;
   let activeVideoEncoder: VideoEncoder | null = null;
   let activeAudioEncoder: AudioEncoder | null = null;
+  let activeVideoSampler: ExportVideoSampler | null = null;
   let rafId: number | null = null;
   let fallbackIntervalId: number | null = null;
   let cleanupListeners: (() => void) | null = null;
@@ -361,6 +619,9 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     trimStart,
     trimEnd,
     backgroundImage,
+    backgroundVideoBlob,
+    backgroundVideoDuration = 0,
+    videoConfig = DEFAULT_VIDEO_BACKGROUND_CONFIG,
     backgroundConfig,
     originalCues,
     translationCues,
@@ -371,9 +632,10 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     onProgress,
   } = options;
 
+  const hasBackgroundVideo = Boolean(backgroundVideoBlob);
   const refDims = ASPECT_RATIOS[aspectRatio];
   const outDims = getExportDimensions(aspectRatio, quality);
-  const motionLevel = getMotionLevel(backgroundConfig);
+  const motionLevel = getMotionLevel(backgroundConfig, hasBackgroundVideo);
   const targetVideoBitrate = getTargetVideoBitrate(quality, fps, compression, motionLevel);
   const targetAudioBitrate = getTargetAudioBitrate(quality, compression);
 
@@ -422,6 +684,10 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         // Ignore
       }
       activeAudioEncoder = null;
+    }
+    if (activeVideoSampler) {
+      activeVideoSampler.dispose();
+      activeVideoSampler = null;
     }
   };
 
@@ -506,6 +772,40 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
     const slicedAudio = await decodeAndSliceAudio(sourceBlob, clipStart, clipDuration);
     if (isCancelled) return;
+
+    let videoSampler: ExportVideoSampler | null = null;
+    if (backgroundVideoBlob) {
+      videoSampler = new ExportVideoSampler(
+        backgroundVideoBlob,
+        backgroundVideoDuration,
+        videoConfig,
+        outDims,
+        fps,
+      );
+      activeVideoSampler = videoSampler;
+      await videoSampler.init(
+        true,
+        () => isCancelled,
+        (fraction) => {
+          onProgress(
+            makeProgress('mp4', {
+              status: 'preparing',
+              percent: Math.min(8, Math.max(2, Math.round(2 + fraction * 6))),
+              currentTime: clipStart,
+              totalDuration: clipDuration,
+              elapsedMs: performance.now() - startWallMs,
+              remainingMs: null,
+              mimeType: 'video/mp4',
+              encoderLabel: plan.label,
+              downloadUrl: null,
+              fileSizeBytes: null,
+              errorMessage: null,
+            }),
+          );
+        },
+      );
+      if (isCancelled) return;
+    }
 
     const spectrumAnalyzer = backgroundConfig.showVisualizer
       ? new OfflineSpectrumAnalyzer(slicedAudio)
@@ -613,6 +913,8 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       const relSec = frameIdx / fps;
       const songTime = Math.min(clipEnd, clipStart + relSec);
       const freqData = spectrumAnalyzer ? spectrumAnalyzer.getBinsAt(relSec) : null;
+      const videoFrameData = videoSampler ? await videoSampler.getFrameAt(songTime) : null;
+      if (isCancelled) return;
 
       renderStudioFrame({
         ctx: exportCtx,
@@ -620,6 +922,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         height: refDims.height,
         currentTime: songTime,
         backgroundImage,
+        backgroundVideo: videoFrameData,
         backgroundConfig,
         originalCues,
         translationCues,
@@ -662,13 +965,14 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         lastProgressEmitMs = wallNow;
         const elapsedMs = wallNow - startWallMs;
         const fraction = (frameIdx + 1) / totalFrames;
+        const basePercent = videoSampler ? 8 : 3;
         const estTotalMs = fraction > 0.02 ? elapsedMs / fraction : null;
         const remainingMs = estTotalMs !== null ? Math.max(0, estTotalMs - elapsedMs) : null;
 
         onProgress(
           makeProgress('mp4', {
             status: 'rendering',
-            percent: Math.min(98, Math.max(3, Math.round(fraction * 98))),
+            percent: Math.min(98, Math.round(basePercent + fraction * (98 - basePercent))),
             currentTime: songTime,
             totalDuration: clipDuration,
             elapsedMs,
@@ -792,6 +1096,26 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
       const previewCtx = previewCanvas.getContext('2d');
 
+      let rtVideoSampler: ExportVideoSampler | null = null;
+      if (backgroundVideoBlob) {
+        rtVideoSampler = new ExportVideoSampler(
+          backgroundVideoBlob,
+          backgroundVideoDuration,
+          videoConfig,
+          outDims,
+          fps,
+        );
+        activeVideoSampler = rtVideoSampler;
+        await rtVideoSampler.init(false, () => isCancelled);
+        if (isCancelled) {
+          audioElement.loop = wasLooping;
+          cleanupResources();
+          return;
+        }
+        // Pre-seek to opening frame cleanly before recording begins
+        await rtVideoSampler.getFrameAt(clipStart);
+      }
+
       audioElement.pause();
       audioElement.loop = false;
       await seekAudioTo(audioElement, clipStart);
@@ -802,6 +1126,17 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         return;
       }
 
+      const openingVideoFrame = rtVideoSampler
+        ? syncVideoDecksToSongTime(
+            rtVideoSampler.getPrimaryElement(),
+            rtVideoSampler.getSecondaryElement(),
+            clipStart,
+            false,
+            rtVideoSampler.getVideoDuration(),
+            videoConfig,
+          )
+        : null;
+
       // Paint opening frame cleanly before starting recorder
       renderStudioFrame({
         ctx: exportCtx,
@@ -809,6 +1144,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         height: refDims.height,
         currentTime: clipStart,
         backgroundImage,
+        backgroundVideo: openingVideoFrame,
         backgroundConfig,
         originalCues,
         translationCues,
@@ -900,12 +1236,23 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
       const handleEnded = () => {
         analyser.getByteFrequencyData(freqBuffer);
+        const endVideoFrame = rtVideoSampler
+          ? syncVideoDecksToSongTime(
+              rtVideoSampler.getPrimaryElement(),
+              rtVideoSampler.getSecondaryElement(),
+              clipEnd,
+              false,
+              rtVideoSampler.getVideoDuration(),
+              videoConfig,
+            )
+          : null;
         renderStudioFrame({
           ctx: exportCtx,
           width: refDims.width,
           height: refDims.height,
           currentTime: clipEnd,
           backgroundImage,
+          backgroundVideo: endVideoFrame,
           backgroundConfig,
           originalCues,
           translationCues,
@@ -937,12 +1284,24 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         const clampedNow = Math.max(clipStart, Math.min(clipEnd, rawNow));
         analyser.getByteFrequencyData(freqBuffer);
 
+        const liveVideoFrame = rtVideoSampler
+          ? syncVideoDecksToSongTime(
+              rtVideoSampler.getPrimaryElement(),
+              rtVideoSampler.getSecondaryElement(),
+              clampedNow,
+              !audioElement.paused && !audioElement.ended,
+              rtVideoSampler.getVideoDuration(),
+              videoConfig,
+            )
+          : null;
+
         renderStudioFrame({
           ctx: exportCtx,
           width: refDims.width,
           height: refDims.height,
           currentTime: clampedNow,
           backgroundImage,
+          backgroundVideo: liveVideoFrame,
           backgroundConfig,
           originalCues,
           translationCues,

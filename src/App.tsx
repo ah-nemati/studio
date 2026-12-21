@@ -16,9 +16,11 @@ import { SidebarControls } from './components/SidebarControls';
 import { SubtitleEditor } from './components/SubtitleEditor';
 import { TransportBar } from './components/TransportBar';
 import { useAudioEngine } from './hooks/useAudioEngine';
+import { useBackgroundVideo } from './hooks/useBackgroundVideo';
 import type {
   AspectRatioKey,
   BackgroundConfig,
+  BackgroundMediaType,
   BoxPosition,
   ExportProgress,
   ExportSettings,
@@ -27,6 +29,7 @@ import type {
   TrackPositions,
   TrackStyle,
   TrimRange,
+  VideoBackgroundConfig,
 } from './types/studio';
 import {
   ASPECT_RATIOS,
@@ -35,6 +38,7 @@ import {
   DEFAULT_ORIGINAL_STYLE,
   DEFAULT_POSITIONS,
   DEFAULT_TRANSLATION_STYLE,
+  DEFAULT_VIDEO_BACKGROUND_CONFIG,
   EXPORT_QUALITIES,
   getMotionLevel,
 } from './types/studio';
@@ -46,6 +50,7 @@ import {
 } from './utils/demoAssets';
 import { parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
+import { getVideoLoopStats, resolveVideoBounds } from './utils/videoTimeline';
 
 type StudioTab = 'media' | 'lyrics' | 'style';
 
@@ -83,11 +88,16 @@ export function App() {
   const exportDownloadUrlRef = useRef<string | null>(null);
 
   const audioEngine = useAudioEngine();
+  const videoEngine = useBackgroundVideo();
 
   const [activeTab, setActiveTab] = useState<StudioTab>('media');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioKey>('16:9');
+  const [backgroundMode, setBackgroundMode] = useState<BackgroundMediaType>('image');
   const [backgroundConfig, setBackgroundConfig] = useState<BackgroundConfig>(
     DEFAULT_BACKGROUND_CONFIG,
+  );
+  const [videoConfig, setVideoConfig] = useState<VideoBackgroundConfig>(
+    DEFAULT_VIDEO_BACKGROUND_CONFIG,
   );
   const [backgroundImage, setBackgroundImage] = useState<HTMLImageElement | null>(null);
   const [backgroundPreviewUrl, setBackgroundPreviewUrl] = useState<string | null>(null);
@@ -181,6 +191,10 @@ export function App() {
   );
 
   const loadDemoProject = useCallback(() => {
+    videoEngine.removeVideo();
+    setVideoConfig(DEFAULT_VIDEO_BACKGROUND_CONFIG);
+    setBackgroundMode('image');
+
     const demoWav = createDemoAudioBlob(24);
     audioEngine.loadAudioBlob(
       demoWav,
@@ -210,7 +224,7 @@ export function App() {
     setTranslationRaw(DEMO_TRANSLATION_SRT);
     setTranslationHint('demo-persian.srt');
     setPositions(DEFAULT_POSITIONS);
-  }, [audioEngine.loadAudioBlob, loadImageFromSrc]);
+  }, [audioEngine.loadAudioBlob, loadImageFromSrc, videoEngine.removeVideo]);
 
   useEffect(() => {
     loadDemoProject();
@@ -253,6 +267,8 @@ export function App() {
 
   const handleBackgroundUpload = useCallback(
     (file: File) => {
+      videoEngine.pause();
+      setBackgroundMode('image');
       const url = URL.createObjectURL(file);
       loadImageFromSrc(
         url,
@@ -264,7 +280,7 @@ export function App() {
         true,
       );
     },
-    [loadImageFromSrc],
+    [loadImageFromSrc, videoEngine.pause],
   );
 
   const handleBackgroundRemove = useCallback(() => {
@@ -276,6 +292,36 @@ export function App() {
     setBackgroundPreviewUrl(null);
     setBackgroundInfo(null);
   }, []);
+
+  const handleVideoUpload = useCallback(
+    (file: File) => {
+      setBackgroundMode('video');
+      setVideoConfig(DEFAULT_VIDEO_BACKGROUND_CONFIG);
+      videoEngine.loadVideoFile(file, (dur) => {
+        setVideoConfig({
+          ...DEFAULT_VIDEO_BACKGROUND_CONFIG,
+          trimEnd: Number(dur.toFixed(2)),
+        });
+      });
+    },
+    [videoEngine.loadVideoFile],
+  );
+
+  const handleVideoRemove = useCallback(() => {
+    videoEngine.removeVideo();
+    setVideoConfig(DEFAULT_VIDEO_BACKGROUND_CONFIG);
+    setBackgroundMode('image');
+  }, [videoEngine.removeVideo]);
+
+  const handleBackgroundModeChange = useCallback(
+    (mode: BackgroundMediaType) => {
+      if (mode !== 'video') {
+        videoEngine.pause();
+      }
+      setBackgroundMode(mode);
+    },
+    [videoEngine.pause],
+  );
 
   const handlePositionChange = useCallback((track: TrackKey, pos: BoxPosition) => {
     setPositions((prev) => ({
@@ -321,6 +367,7 @@ export function App() {
   const handleOpenExportSettings = useCallback(() => {
     if (isExporting) return;
     audioEngine.pause();
+    videoEngine.pause();
     setIsPreviewingCut(false);
 
     const dur = audioEngine.duration;
@@ -337,12 +384,25 @@ export function App() {
       totalDuration: dur,
     });
     setIsExportModalOpen(true);
-  }, [audioEngine, isExporting, trimRange.end, trimRange.start]);
+  }, [audioEngine, videoEngine, isExporting, trimRange.end, trimRange.start]);
+
+  const hasActiveVideo =
+    backgroundMode === 'video' && Boolean(videoEngine.videoInfo && videoEngine.duration > 0);
+
+  const getBackgroundVideoFrame = useCallback(
+    (songTime: number, playing: boolean) => {
+      if (!hasActiveVideo) return null;
+      return videoEngine.syncToSongTime(songTime, playing, videoConfig);
+    },
+    [hasActiveVideo, videoEngine.syncToSongTime, videoConfig],
+  );
 
   const handleStartExport = useCallback(() => {
     const canvas = canvasRef.current;
     const audioEl = audioEngine.audioRef.current;
     if (!canvas || !audioEl) return;
+
+    videoEngine.pause();
 
     if (exportDownloadUrlRef.current) {
       URL.revokeObjectURL(exportDownloadUrlRef.current);
@@ -364,7 +424,10 @@ export function App() {
       compression: exportSettings.compression,
       trimStart: startSec,
       trimEnd: endSec,
-      backgroundImage,
+      backgroundImage: backgroundMode === 'image' ? backgroundImage : null,
+      backgroundVideoBlob: hasActiveVideo ? videoEngine.getVideoBlob() : null,
+      backgroundVideoDuration: hasActiveVideo ? videoEngine.duration : 0,
+      videoConfig: hasActiveVideo ? videoConfig : undefined,
       backgroundConfig,
       originalCues: originalParsed.cues,
       translationCues: translationParsed.cues,
@@ -387,6 +450,12 @@ export function App() {
     audioEngine.ensureAudioGraphReady,
     audioEngine.getAudioBlob,
     audioEngine.audioInfo?.name,
+    videoEngine.pause,
+    videoEngine.getVideoBlob,
+    videoEngine.duration,
+    hasActiveVideo,
+    backgroundMode,
+    videoConfig,
     aspectRatio,
     exportSettings.fps,
     exportSettings.quality,
@@ -429,9 +498,43 @@ export function App() {
   const totalCueCount = originalParsed.cues.length + translationParsed.cues.length;
   const exportBadgeLabel = `REC • ${EXPORT_QUALITIES[exportProgress.quality].label} • ${exportProgress.fps} FPS`;
 
+  const videoBadgeLabel = useMemo(() => {
+    if (!hasActiveVideo) return null;
+    const bounds = resolveVideoBounds(videoEngine.duration, videoConfig);
+    const modeLabel =
+      videoConfig.loopMode === 'pingpong'
+        ? 'Boomerang'
+        : videoConfig.loopMode === 'hold'
+          ? 'Freeze'
+          : 'Loop';
+    const speedTag = Math.abs(bounds.playbackRate - 1) > 0.02 ? ` • ${bounds.playbackRate.toFixed(2)}×` : '';
+    return `Video ${modeLabel} • ${bounds.clipDuration.toFixed(1)}s${speedTag}`;
+  }, [hasActiveVideo, videoEngine.duration, videoConfig]);
+
+  const videoSummaryLabel = useMemo(() => {
+    if (!hasActiveVideo) return null;
+    return getVideoLoopStats(audioEngine.duration, videoConfig, videoEngine.duration).summaryLabel;
+  }, [hasActiveVideo, audioEngine.duration, videoConfig, videoEngine.duration]);
+
   return (
     <div className="flex min-h-screen flex-col bg-[#090a0e] text-zinc-100 lg:h-screen lg:overflow-hidden">
       <audio ref={audioEngine.audioRef} preload="metadata" crossOrigin="anonymous" className="hidden" />
+      <video
+        ref={videoEngine.videoRef}
+        muted
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+        className="pointer-events-none fixed -left-[9999px] top-0 h-0.5 w-0.5 opacity-[0.001]"
+      />
+      <video
+        ref={videoEngine.secondaryVideoRef}
+        muted
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+        className="pointer-events-none fixed -left-[9999px] top-0 h-0.5 w-0.5 opacity-[0.001]"
+      />
 
       {/* Clean Minimal Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0d0e14]/95 px-5 py-3 backdrop-blur-md">
@@ -506,7 +609,10 @@ export function App() {
             isPlaying={audioEngine.isPlaying}
             isExporting={isExporting}
             exportBadgeLabel={exportBadgeLabel}
-            backgroundImage={backgroundImage}
+            backgroundImage={backgroundMode === 'image' ? backgroundImage : null}
+            getBackgroundVideoFrame={getBackgroundVideoFrame}
+            videoFrameRevision={videoEngine.frameRevision}
+            videoBadgeLabel={videoBadgeLabel}
             backgroundConfig={backgroundConfig}
             originalCues={originalParsed.cues}
             translationCues={translationParsed.cues}
@@ -638,6 +744,8 @@ export function App() {
             ) : (
               <SidebarControls
                 section={activeTab}
+                backgroundMode={backgroundMode}
+                onBackgroundModeChange={handleBackgroundModeChange}
                 backgroundInfo={backgroundInfo}
                 backgroundPreviewUrl={backgroundPreviewUrl}
                 backgroundConfig={backgroundConfig}
@@ -645,6 +753,16 @@ export function App() {
                 onBackgroundRemove={handleBackgroundRemove}
                 onBackgroundConfigChange={(patch) =>
                   setBackgroundConfig((prev) => ({ ...prev, ...patch }))
+                }
+                videoInfo={videoEngine.videoInfo}
+                videoPreviewUrl={videoEngine.videoUrl}
+                videoDuration={videoEngine.duration}
+                videoError={videoEngine.error}
+                videoConfig={videoConfig}
+                onVideoUpload={handleVideoUpload}
+                onVideoRemove={handleVideoRemove}
+                onVideoConfigChange={(patch) =>
+                  setVideoConfig((prev) => ({ ...prev, ...patch }))
                 }
                 audioInfo={audioEngine.audioInfo}
                 audioDuration={audioEngine.duration}
@@ -671,7 +789,8 @@ export function App() {
         isOpen={isExportModalOpen}
         progress={exportProgress}
         aspectRatio={aspectRatio}
-        motionLevel={getMotionLevel(backgroundConfig)}
+        motionLevel={getMotionLevel(backgroundConfig, hasActiveVideo)}
+        videoSummaryLabel={videoSummaryLabel}
         audioDuration={audioEngine.duration}
         trimRange={trimRange}
         settings={exportSettings}
