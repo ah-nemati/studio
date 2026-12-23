@@ -10,6 +10,7 @@ interface WebAudioNodes {
 
 export interface AudioEngine {
   audioRef: React.RefObject<HTMLAudioElement | null>;
+  currentTimeRef: React.MutableRefObject<number>;
   audioInfo: MediaFileInfo | null;
   isPlaying: boolean;
   currentTime: number;
@@ -79,6 +80,8 @@ async function computeWaveformPeaks(blob: Blob, barCount = 220): Promise<number[
 
 export function useAudioEngine(): AudioEngine {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const currentTimeRef = useRef(0);
+  const lastUiTimeEmitRef = useRef(0);
   const nodesRef = useRef<WebAudioNodes | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const audioBlobRef = useRef<Blob | null>(null);
@@ -154,17 +157,26 @@ export function useAudioEngine(): AudioEngine {
       if (pendingInitialSeekRef.current !== null && dur > 0) {
         const clamped = Math.max(0, Math.min(dur, pendingInitialSeekRef.current));
         audio.currentTime = clamped;
+        currentTimeRef.current = clamped;
         setCurrentTime(clamped);
         pendingInitialSeekRef.current = null;
       }
     };
 
-    const handleTimeUpdate = () => setCurrentTime(audio.currentTime);
+    const handleTimeUpdate = () => {
+      currentTimeRef.current = audio.currentTime;
+      setCurrentTime(audio.currentTime);
+    };
     const handlePlay = () => setIsPlaying(true);
-    const handlePause = () => setIsPlaying(false);
+    const handlePause = () => {
+      currentTimeRef.current = audio.currentTime;
+      setCurrentTime(audio.currentTime);
+      setIsPlaying(false);
+    };
     const handleEnded = () => {
       setIsPlaying(false);
       if (Number.isFinite(audio.duration)) {
+        currentTimeRef.current = audio.duration;
         setCurrentTime(audio.duration);
       }
     };
@@ -190,9 +202,15 @@ export function useAudioEngine(): AudioEngine {
     if (!isPlaying) return;
     let rafId = 0;
 
-    const tick = () => {
+    // Keep currentTimeRef updated at 60fps with zero React re-renders; throttle UI state to ~10 Hz
+    const tick = (nowMs: number) => {
       if (audioRef.current) {
-        setCurrentTime(audioRef.current.currentTime);
+        const t = audioRef.current.currentTime;
+        currentTimeRef.current = t;
+        if (nowMs - lastUiTimeEmitRef.current >= 100) {
+          lastUiTimeEmitRef.current = nowMs;
+          setCurrentTime(t);
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -231,6 +249,7 @@ export function useAudioEngine(): AudioEngine {
       audio.load();
       setAudioInfo(info);
       setIsPlaying(false);
+      currentTimeRef.current = initialSeekTime;
       setCurrentTime(initialSeekTime);
 
       const reqId = ++waveformRequestIdRef.current;
@@ -267,6 +286,7 @@ export function useAudioEngine(): AudioEngine {
       await ensureAudioGraphReady();
       if (Number.isFinite(audio.duration) && audio.currentTime >= audio.duration - 0.05) {
         audio.currentTime = 0;
+        currentTimeRef.current = 0;
         setCurrentTime(0);
       }
       await audio.play();
@@ -285,6 +305,7 @@ export function useAudioEngine(): AudioEngine {
     const maxDur = Number.isFinite(audio.duration) ? audio.duration : 0;
     const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, seconds) : seconds);
     audio.currentTime = clamped;
+    currentTimeRef.current = clamped;
     setCurrentTime(clamped);
   }, []);
 
@@ -304,6 +325,7 @@ export function useAudioEngine(): AudioEngine {
 
   return {
     audioRef,
+    currentTimeRef,
     audioInfo,
     isPlaying,
     currentTime,

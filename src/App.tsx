@@ -967,6 +967,7 @@ export function App() {
               canvasRef={canvasRef}
               outputDims={outputDims}
               currentTime={audioEngine.currentTime}
+              currentTimeRef={audioEngine.currentTimeRef}
               isPlaying={audioEngine.isPlaying}
               isExporting={isExporting}
               exportBadgeLabel={exportBadgeLabel}

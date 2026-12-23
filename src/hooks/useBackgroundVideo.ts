@@ -27,33 +27,51 @@ function keepDeckSynced(
   shouldPlay: boolean,
   playbackRate: number,
   seekThreshold = 0.025,
-  driftThreshold = 0.16,
+  driftThreshold = 1.1,
 ): void {
   if (!video.muted) video.muted = true;
   if (!video.playsInline) video.playsInline = true;
 
-  if (Math.abs(video.playbackRate - playbackRate) > 0.01) {
-    try {
-      video.playbackRate = playbackRate;
-    } catch {
-      // Ignore browser rate clamping
-    }
-  }
-
   if (shouldPlay) {
-    if (!video.seeking && Math.abs(video.currentTime - targetTime) > driftThreshold) {
+    const drift = targetTime - video.currentTime; // + means video is behind target
+    const absDrift = Math.abs(drift);
+
+    // Only hard-seek on large jumps (scrubbing/clip jump); for small drift gently nudge
+    // playbackRate so single-keyframe H.264 videos never enter a seek-thrashing jump loop.
+    if (!video.seeking && absDrift > driftThreshold) {
       try {
         video.currentTime = targetTime;
       } catch {
         // Ignore seek error before metadata
       }
     }
+
+    const desiredRate =
+      absDrift > 0.12 && absDrift <= driftThreshold
+        ? Math.max(0.25, Math.min(2.5, playbackRate * (drift > 0 ? 1.06 : 0.94)))
+        : playbackRate;
+
+    if (Math.abs(video.playbackRate - desiredRate) > 0.01) {
+      try {
+        video.playbackRate = desiredRate;
+      } catch {
+        // Ignore browser rate clamping
+      }
+    }
+
     if (video.paused || video.ended) {
       video.play().catch(() => {
         // Ignore autoplay abort during fast scrubbing
       });
     }
   } else {
+    if (Math.abs(video.playbackRate - playbackRate) > 0.01) {
+      try {
+        video.playbackRate = playbackRate;
+      } catch {
+        // Ignore browser rate clamping
+      }
+    }
     if (!video.paused) {
       video.pause();
     }
@@ -522,14 +540,14 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
         ensureDeckSrc(deckKey, el, src);
         const playFwd =
           isPlaying && !sample.isBeforeStart && !sample.isEndedHold && clipSample.direction === 'forward';
-        const seekThreshold = isPlaying && clipSample.direction === 'reverse' ? 0.055 : 0.025;
+        const seekThreshold = isPlaying && clipSample.direction === 'reverse' ? 0.08 : 0.025;
         keepDeckSynced(
           el,
           clipSample.sourceTime,
           playFwd,
           clipSample.playbackRate,
           seekThreshold,
-          0.22,
+          1.1,
         );
         return el.readyState >= 2 && el.videoWidth > 0 ? { source: el } : null;
       };

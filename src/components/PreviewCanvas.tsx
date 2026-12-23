@@ -18,6 +18,7 @@ interface PreviewCanvasProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   outputDims: { width: number; height: number };
   currentTime: number;
+  currentTimeRef?: React.MutableRefObject<number>;
   isPlaying: boolean;
   isExporting: boolean;
   exportBadgeLabel?: string;
@@ -68,6 +69,7 @@ export function PreviewCanvas({
   canvasRef,
   outputDims,
   currentTime,
+  currentTimeRef,
   isPlaying,
   isExporting,
   exportBadgeLabel,
@@ -179,15 +181,21 @@ export function PreviewCanvas({
     if (canvas.width !== dims.width) canvas.width = dims.width;
     if (canvas.height !== dims.height) canvas.height = dims.height;
 
+    const liveTime = isPlaying && currentTimeRef ? currentTimeRef.current : currentTime;
     const videoFrame = getBackgroundVideoFrame
-      ? getBackgroundVideoFrame(currentTime, isPlaying)
+      ? getBackgroundVideoFrame(liveTime, isPlaying)
       : null;
+
+    // Never flash the dark empty gradient while a <video> deck is momentarily mid-seek (readyState < 2)
+    if (videoBadgeLabel && !videoFrame && !isExporting) {
+      return;
+    }
 
     const { bounds } = renderStudioFrame({
       ctx,
       width: dims.width,
       height: dims.height,
-      currentTime,
+      currentTime: liveTime,
       backgroundImage,
       backgroundVideo: videoFrame,
       backgroundConfig,
@@ -214,6 +222,7 @@ export function PreviewCanvas({
     dims.width,
     dims.height,
     currentTime,
+    currentTimeRef,
     backgroundImage,
     getBackgroundVideoFrame,
     backgroundConfig,
