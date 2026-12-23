@@ -28,7 +28,6 @@ import type {
   MediaFileInfo,
   TextDirection,
   TextOverlay,
-  TrackKey,
   TrackPositions,
   TrackStyle,
   TrimRange,
@@ -116,8 +115,8 @@ export function App() {
   const [originalHint, setOriginalHint] = useState<string | undefined>(undefined);
   const [translationRaw, setTranslationRaw] = useState<string>('');
   const [translationHint, setTranslationHint] = useState<string | undefined>(undefined);
-  const [originalDirection, setOriginalDirection] = useState<TextDirection>('auto');
-  const [translationDirection, setTranslationDirection] = useState<TextDirection>('auto');
+  const [originalDirection] = useState<TextDirection>('auto');
+  const [translationDirection] = useState<TextDirection>('auto');
   const [textOverlays, setTextOverlays] = useState<TextOverlay[]>([]);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
 
@@ -546,24 +545,6 @@ export function App() {
     );
   }, []);
 
-  const handleDuplicateOverlay = useCallback((id: string) => {
-    setTextOverlays((prev) => {
-      const target = prev.find((o) => o.id === id);
-      if (!target) return prev;
-      const clone: TextOverlay = {
-        ...target,
-        id: `ov-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        position: {
-          x: target.position.x,
-          y: Math.min(0.92, target.position.y + 0.08),
-        },
-        style: { ...target.style },
-      };
-      setSelectedOverlayId(clone.id);
-      return [...prev, clone];
-    });
-  }, []);
-
   const handleDeleteOverlay = useCallback(
     (id: string) => {
       setTextOverlays((prev) => prev.filter((o) => o.id !== id));
@@ -866,40 +847,22 @@ export function App() {
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col lg:overflow-hidden">
             {activeTab === 'lyrics' ? (
               <SubtitleEditor
-                originalRaw={originalRaw}
                 translationRaw={translationRaw}
-                originalParsed={originalParsed}
                 translationParsed={translationParsed}
-                originalDirection={originalDirection}
-                translationDirection={translationDirection}
                 textOverlays={textOverlays}
                 selectedOverlayId={selectedOverlayId}
                 currentTime={audioEngine.currentTime}
                 audioDuration={audioEngine.duration}
                 trimRange={trimRange}
                 disabled={isExporting}
-                onOriginalChange={(raw, hint) => {
-                  setOriginalRaw(raw);
-                  if (hint !== undefined) setOriginalHint(hint);
-                }}
                 onTranslationChange={(raw, hint) => {
                   setTranslationRaw(raw);
                   if (hint !== undefined) setTranslationHint(hint);
                 }}
-                onDirectionChange={(track: TrackKey, dir: TextDirection) => {
-                  if (track === 'original') setOriginalDirection(dir);
-                  else setTranslationDirection(dir);
-                }}
                 onAddOverlay={handleAddOverlay}
                 onUpdateOverlay={handleUpdateOverlay}
-                onUpdateOverlayStyle={handleUpdateOverlayStyle}
-                onDuplicateOverlay={handleDuplicateOverlay}
                 onDeleteOverlay={handleDeleteOverlay}
                 onSelectOverlay={setSelectedOverlayId}
-                onSeekToTime={(t) => {
-                  setIsPreviewingCut(false);
-                  audioEngine.seek(t);
-                }}
               />
             ) : (
               <SidebarControls
