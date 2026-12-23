@@ -15,6 +15,7 @@ import {
   Plus,
   Repeat,
   RotateCcw,
+  Scissors,
   Sparkles,
   Trash2,
   Upload,
@@ -84,6 +85,12 @@ interface SidebarControlsProps {
 
   audioInfo: MediaFileInfo | null;
   audioDuration: number;
+  currentTime?: number;
+  trimRange?: { start: number; end: number };
+  isTrimOpen?: boolean;
+  onToggleTrimOpen?: () => void;
+  onTrimRangeChange?: (range: { start: number; end: number }) => void;
+  onResetTrim?: () => void;
   songTrimStart: number;
   onAudioUpload: (file: File) => void;
   onLoadDemoProject: () => void;
@@ -626,6 +633,12 @@ export function SidebarControls({
   onVideoTailRepeatChange,
   audioInfo,
   audioDuration,
+  currentTime = 0,
+  trimRange,
+  isTrimOpen = false,
+  onToggleTrimOpen,
+  onTrimRangeChange,
+  onResetTrim,
   songTrimStart,
   onAudioUpload,
   onLoadDemoProject,
@@ -737,7 +750,7 @@ export function SidebarControls({
             type="button"
             disabled={disabled}
             onClick={() => audioInputRef.current?.click()}
-            className="group flex w-full items-center gap-3 rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-3 text-right transition hover:border-amber-400/60 hover:bg-white/[0.045] disabled:opacity-50"
+            className="group flex min-h-[56px] w-full items-center gap-3 rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-3 text-right transition hover:border-amber-400/60 hover:bg-white/[0.045] disabled:opacity-50"
           >
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
               <AudioWaveform className="h-5 w-5" />
@@ -758,6 +771,139 @@ export function SidebarControls({
               </div>
             </div>
           </button>
+
+          {/* Simple Song Trim Range Picker (ideal for mobile) */}
+          {audioInfo && audioDuration > 0 && trimRange && onTrimRangeChange && onToggleTrimOpen && (
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={onToggleTrimOpen}
+                aria-expanded={isTrimOpen}
+                className={`flex min-h-[42px] w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  isTrimOpen ||
+                  trimRange.start > 0.05 ||
+                  (trimRange.end > 0 && trimRange.end < audioDuration - 0.05)
+                    ? 'border-amber-400/45 bg-amber-500/10 text-amber-200'
+                    : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:bg-white/[0.05]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Scissors className="h-3.5 w-3.5" />
+                  انتخاب از کجا تا کجای آهنگ
+                </span>
+                <span dir="ltr" className="font-latin-mono inline-flex items-center gap-1 text-[11px] font-normal text-zinc-400">
+                  <span>{formatTimeDisplay(trimRange.start)}</span>
+                  <span>→</span>
+                  <span>{formatTimeDisplay(trimRange.end > 0 ? trimRange.end : audioDuration)}</span>
+                </span>
+              </button>
+
+              {isTrimOpen && (
+                <div className="space-y-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.04] p-3.5">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300">شروع آهنگ</span>
+                      <div className="flex items-center gap-1.5">
+                        <span dir="ltr" className="font-latin-mono text-amber-200">
+                          {formatTimeDisplay(trimRange.start, true)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTrimRangeChange({
+                              start: Number(
+                                Math.max(
+                                  0,
+                                  Math.min((trimRange.end || audioDuration) - 0.5, currentTime),
+                                ).toFixed(2),
+                              ),
+                              end: trimRange.end || audioDuration,
+                            })
+                          }
+                          className="min-h-[30px] rounded-md bg-white/10 px-2 text-[11px] text-zinc-200 hover:bg-amber-400 hover:text-zinc-950"
+                        >
+                          اینجا
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      dir="ltr"
+                      min={0}
+                      max={Math.max(0, (trimRange.end || audioDuration) - 0.5)}
+                      step={0.1}
+                      value={trimRange.start}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        onTrimRangeChange({
+                          start: Number(e.target.value),
+                          end: trimRange.end || audioDuration,
+                        })
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300">پایان آهنگ</span>
+                      <div className="flex items-center gap-1.5">
+                        <span dir="ltr" className="font-latin-mono text-amber-200">
+                          {formatTimeDisplay(trimRange.end > 0 ? trimRange.end : audioDuration, true)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTrimRangeChange({
+                              start: trimRange.start,
+                              end: Number(
+                                Math.min(
+                                  audioDuration,
+                                  Math.max(trimRange.start + 0.5, currentTime),
+                                ).toFixed(2),
+                              ),
+                            })
+                          }
+                          className="min-h-[30px] rounded-md bg-white/10 px-2 text-[11px] text-zinc-200 hover:bg-amber-400 hover:text-zinc-950"
+                        >
+                          اینجا
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      dir="ltr"
+                      min={Math.min(audioDuration, trimRange.start + 0.5)}
+                      max={audioDuration}
+                      step={0.1}
+                      value={trimRange.end > 0 ? trimRange.end : audioDuration}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        onTrimRangeChange({
+                          start: trimRange.start,
+                          end: Number(e.target.value),
+                        })
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+
+                  {onResetTrim &&
+                    (trimRange.start > 0.05 ||
+                      (trimRange.end > 0 && trimRange.end < audioDuration - 0.05)) && (
+                      <button
+                        type="button"
+                        onClick={onResetTrim}
+                        className="min-h-[36px] w-full rounded-xl bg-white/[0.06] text-xs font-medium text-zinc-200 hover:bg-white/10"
+                      >
+                        برگشت به کل آهنگ
+                      </button>
+                    )}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Background Media Switcher (Photo vs Video) */}
@@ -847,13 +993,78 @@ export function SidebarControls({
                 </div>
               )}
 
+              {/* Simple One-Tap Seamless Repeat Card (zero jump!) */}
+              {videoSources.length > 0 && videoLayout.items.length > 0 && (
+                <div className="space-y-2.5 rounded-2xl border border-sky-400/25 bg-sky-500/[0.05] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-sky-200">
+                      تکرار ویدیو روی کل آهنگ
+                    </span>
+                    <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      بدون پرش
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-zinc-300">
+                    {videoTailRepeat === 'loop'
+                      ? 'آخر ویدیو با فید نرم (بدون پرش) به اولش وصل می‌شود تا کل آهنگ پر شود.'
+                      : videoTailRepeat === 'pingpong'
+                        ? 'ویدیو به‌صورت رفت‌وبرگشت نرم (بومرنگ) تا پایان آهنگ پخش می‌شود.'
+                        : 'ویدیو یک بار پخش می‌شود و روی آخرین فریم می‌ماند.'}
+                  </p>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onVideoTailRepeatChange('loop')}
+                      className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold transition ${
+                        videoTailRepeat === 'loop'
+                          ? 'border-sky-400 bg-sky-500 text-zinc-950'
+                          : 'border-white/10 bg-black/30 text-zinc-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <Repeat className="h-3.5 w-3.5" />
+                      <span>تکرار نرم</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onVideoTailRepeatChange('pingpong')}
+                      className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold transition ${
+                        videoTailRepeat === 'pingpong'
+                          ? 'border-sky-400 bg-sky-500 text-zinc-950'
+                          : 'border-white/10 bg-black/30 text-zinc-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" />
+                      <span>بومرنگ</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onVideoTailRepeatChange('hold')}
+                      className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold transition ${
+                        videoTailRepeat === 'hold'
+                          ? 'border-sky-400 bg-sky-500 text-zinc-950'
+                          : 'border-white/10 bg-black/30 text-zinc-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <PauseCircle className="h-3.5 w-3.5" />
+                      <span>یک بار</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Video & GIF Sources Library */}
               {videoSources.length > 0 && (
-                <div className="space-y-1.5">
-                  <span className="block text-[11px] text-zinc-400">
-                    فایل‌های ویدیو و GIF بارگذاری‌شده ({videoSources.length}):
-                  </span>
-                  <div className="space-y-1.5">
+                <details className="studio-accordion rounded-2xl border border-white/[0.07] bg-white/[0.02]">
+                  <summary className="flex min-h-[44px] items-center justify-between px-3.5 py-2 text-xs font-medium text-zinc-300">
+                    <span>فایل‌های ویدیو و GIF ({videoSources.length})</span>
+                    <ChevronLeft className="accordion-chevron h-3.5 w-3.5 text-zinc-500" />
+                  </summary>
+                  <div className="space-y-1.5 border-t border-white/[0.06] p-2.5">
                     {videoSources.map((src) => {
                       const isGif = src.mediaKind === 'gif';
                       const convPct = convertingMap[src.id];
@@ -941,12 +1152,17 @@ export function SidebarControls({
                       );
                     })}
                   </div>
-                </div>
+                </details>
               )}
 
-              {/* Selected Clip Precision Editor */}
+              {/* Selected Clip Precision Editor (collapsed by default for simplicity) */}
               {selectedItem && (
-                <div className="space-y-3.5 rounded-2xl border border-sky-400/20 bg-sky-500/[0.03] p-3.5">
+                <details className="studio-accordion rounded-2xl border border-white/[0.07] bg-white/[0.02]">
+                  <summary className="flex min-h-[44px] items-center justify-between px-3.5 py-2 text-xs font-medium text-zinc-300">
+                    <span>تنظیمات پیشرفته کلیپ #{selectedItem.clipIndex + 1}</span>
+                    <ChevronLeft className="accordion-chevron h-3.5 w-3.5 text-zinc-500" />
+                  </summary>
+                  <div className="space-y-3.5 border-t border-white/[0.06] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-sky-200">
                       تنظیم کلیپ #{selectedItem.clipIndex + 1}
@@ -1190,7 +1406,8 @@ export function SidebarControls({
                       </div>
                     </details>
                   )}
-                </div>
+                  </div>
+                </details>
               )}
             </>
           ) : (
@@ -1236,30 +1453,34 @@ export function SidebarControls({
           )}
         </section>
 
-        {/* Visual Adjustments */}
-        <section className="space-y-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4">
-          <h3 className="text-xs font-semibold text-zinc-200">تنظیمات تصویر</h3>
+        {/* Visual Adjustments (collapsed by default to keep Media tab clean) */}
+        <details className="studio-accordion rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+          <summary className="flex min-h-[44px] items-center justify-between px-4 py-2 text-xs font-medium text-zinc-300">
+            <span>تیرگی و محو تصویر</span>
+            <ChevronLeft className="accordion-chevron h-3.5 w-3.5 text-zinc-500" />
+          </summary>
+          <div className="space-y-3.5 border-t border-white/[0.06] p-4">
+            <SliderRow
+              label="تیرگی"
+              valueLabel={`${backgroundConfig.dim}%`}
+              value={backgroundConfig.dim}
+              min={0}
+              max={85}
+              disabled={disabled}
+              onChange={(dim) => onBackgroundConfigChange({ dim })}
+            />
 
-          <SliderRow
-            label="تیرگی"
-            valueLabel={`${backgroundConfig.dim}%`}
-            value={backgroundConfig.dim}
-            min={0}
-            max={85}
-            disabled={disabled}
-            onChange={(dim) => onBackgroundConfigChange({ dim })}
-          />
-
-          <SliderRow
-            label="محو (Blur)"
-            valueLabel={`${backgroundConfig.blur}px`}
-            value={backgroundConfig.blur}
-            min={0}
-            max={20}
-            disabled={disabled}
-            onChange={(blur) => onBackgroundConfigChange({ blur })}
-          />
-        </section>
+            <SliderRow
+              label="محو (Blur)"
+              valueLabel={`${backgroundConfig.blur}px`}
+              value={backgroundConfig.blur}
+              min={0}
+              max={20}
+              disabled={disabled}
+              onChange={(blur) => onBackgroundConfigChange({ blur })}
+            />
+          </div>
+        </details>
       </div>
     );
   }

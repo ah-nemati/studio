@@ -6,7 +6,8 @@ import type {
 
 export const MIN_VIDEO_CLIP_SECONDS = 0.2;
 export const MAX_VIDEO_CROSSFADE_SECONDS = 1.5;
-export const MAX_AUTO_FILL_CLIPS = 48;
+export const DEFAULT_SEAMLESS_CROSSFADE_SECONDS = 0.85;
+export const MAX_AUTO_FILL_CLIPS = 64;
 
 export interface SequenceClipLayoutItem {
   clip: VideoClipSegment;
@@ -47,6 +48,8 @@ export interface SequencePlaybackSample {
   isBeforeStart: boolean;
   isEndedHold: boolean;
   cycleIndex: number;
+  /** True when blending end of previous loop cycle seamlessly into start of next cycle */
+  isLoopWrap?: boolean;
 }
 
 export interface SequenceCoverageStats {
@@ -77,7 +80,10 @@ export function createVideoClipId(prefix = 'clip'): string {
 
 export function getMaxSafeSourceTime(sourceDuration: number): number {
   const safeDur = Number.isFinite(sourceDuration) && sourceDuration > 0 ? sourceDuration : 0;
-  return safeDur > 0.08 ? Math.max(0, safeDur - 0.04) : safeDur;
+  // Many MP4 containers (e.g. AI-generated 8s clips) have AAC audio tails 40–100ms longer
+  // than the last H.264 video frame; stay comfortably before EOF so looping never stalls/jumps.
+  if (safeDur > 1.0) return Math.max(0, safeDur - 0.15);
+  return safeDur > 0.15 ? Math.max(0, safeDur - 0.06) : safeDur;
 }
 
 export function getMaxCrossfadeBetween(prevTimelineDur: number, nextTimelineDur: number): number {
@@ -245,14 +251,45 @@ export function resolveSequencePlaybackSample(
   let invertDirection = false;
   let isEndedHold = false;
 
-  if (safeTime >= endTime && sequenceDuration > 0.05) {
+  if (tailRepeat === 'loop' && sequenceDuration > 0.05) {
+    const loopWrapFade =
+      sequenceDuration > 2.0
+        ? Math.min(DEFAULT_SEAMLESS_CROSSFADE_SECONDS, sequenceDuration * 0.2)
+        : 0;
+    const effectiveCycleSpan = Math.max(0.2, sequenceDuration - loopWrapFade);
+    const elapsed = safeTime - startOffset;
+
+    if (elapsed >= effectiveCycleSpan) {
+      cycleIndex = Math.floor(elapsed / effectiveCycleSpan);
+      const localInCycle = elapsed - cycleIndex * effectiveCycleSpan;
+
+      if (loopWrapFade > 0.02 && localInCycle < loopWrapFade) {
+        const alpha = smoothstep(localInCycle / loopWrapFade);
+        const lastItem = items[items.length - 1];
+        const firstItem = items[0];
+        const outgoingTime = Math.max(
+          lastItem.timelineStart,
+          endTime - loopWrapFade + localInCycle,
+        );
+        const outgoing = sampleLayoutItem(lastItem, outgoingTime, false);
+        const incoming = sampleLayoutItem(firstItem, firstItem.timelineStart + localInCycle, false);
+        return {
+          primary: outgoing,
+          secondary: incoming,
+          blendAlpha: alpha,
+          isBeforeStart: false,
+          isEndedHold: false,
+          cycleIndex,
+          isLoopWrap: true,
+        };
+      }
+
+      mappedTime = startOffset + localInCycle;
+    }
+  } else if (safeTime >= endTime && sequenceDuration > 0.05) {
     if (tailRepeat === 'hold') {
       mappedTime = endTime;
       isEndedHold = true;
-    } else if (tailRepeat === 'loop') {
-      const elapsed = safeTime - startOffset;
-      cycleIndex = Math.floor(elapsed / sequenceDuration);
-      mappedTime = startOffset + (elapsed - cycleIndex * sequenceDuration);
     } else {
       // pingpong across the whole edited sequence
       const elapsed = safeTime - startOffset;
@@ -543,9 +580,11 @@ export function seekVideoElement(
   timeoutMs = 500,
 ): Promise<void> {
   const safeMax =
-    Number.isFinite(video.duration) && video.duration > 0.08
-      ? Math.max(0, video.duration - 0.04)
-      : Math.max(0, video.duration || targetTime);
+    Number.isFinite(video.duration) && video.duration > 0.4
+      ? Math.max(0, video.duration - 0.08)
+      : Number.isFinite(video.duration) && video.duration > 0.08
+        ? Math.max(0, video.duration - 0.04)
+        : Math.max(0, video.duration || targetTime);
   const clamped = clamp(targetTime, 0, Math.max(0, safeMax));
 
   if (

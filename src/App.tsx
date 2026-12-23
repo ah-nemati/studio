@@ -7,6 +7,9 @@ import {
   Loader2,
   Maximize2,
   Palette,
+  Pause,
+  Play,
+  Scissors,
 } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { PreviewCanvas } from './components/PreviewCanvas';
@@ -49,12 +52,13 @@ import {
   DEMO_TRANSLATION_SRT,
 } from './utils/demoAssets';
 import { isAnimatedWebpFile } from './utils/mediaFormats';
-import { parseSubtitles } from './utils/subtitleParser';
+import { formatTimeDisplay, parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
 import {
   buildAutoFilledClips,
   createClipFromSource,
   createVideoClipId,
+  DEFAULT_SEAMLESS_CROSSFADE_SECONDS,
   getSequenceCoverageStats,
   layoutVideoSequence,
   reorderVideoClip,
@@ -107,7 +111,7 @@ export function App() {
   const [videoClips, setVideoClips] = useState<VideoClipSegment[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [videoStartOffset, setVideoStartOffset] = useState(0);
-  const [videoTailRepeat, setVideoTailRepeat] = useState<VideoTailRepeatMode>('hold');
+  const [videoTailRepeat, setVideoTailRepeat] = useState<VideoTailRepeatMode>('loop');
 
   // Lyrics & Custom Text Overlays
   const [originalRaw, setOriginalRaw] = useState<string>(DEMO_ORIGINAL_SRT);
@@ -381,7 +385,9 @@ export function App() {
             ? 'reverse'
             : 'forward'
           : original.direction,
-        crossfadeIn: reversed ? 0 : original.crossfadeIn,
+        crossfadeIn: reversed
+          ? 0
+          : Math.max(original.crossfadeIn, DEFAULT_SEAMLESS_CROSSFADE_SECONDS),
       };
       setSelectedClipId(cloneId);
       return [...prev.slice(0, idx + 1), clone, ...prev.slice(idx + 1)];
@@ -493,7 +499,7 @@ export function App() {
         videoStartOffset,
         targetSongEnd,
         videoEngine.sourceDurations,
-        { boomerang, crossfade: 0 },
+        { boomerang, crossfade: DEFAULT_SEAMLESS_CROSSFADE_SECONDS },
       );
       setVideoClips(filled);
       if (usedTailFallback) {
@@ -929,6 +935,12 @@ export function App() {
                 onVideoTailRepeatChange={setVideoTailRepeat}
                 audioInfo={audioEngine.audioInfo}
                 audioDuration={audioEngine.duration}
+                currentTime={audioEngine.currentTime}
+                trimRange={trimRange}
+                isTrimOpen={isTrimOpen}
+                onToggleTrimOpen={() => setIsTrimOpen((prev) => !prev)}
+                onTrimRangeChange={handleTrimRangeChange}
+                onResetTrim={handleResetTrim}
                 songTrimStart={trimRange.start}
                 onAudioUpload={audioEngine.loadAudioFile}
                 onLoadDemoProject={loadDemoProject}
@@ -979,7 +991,72 @@ export function App() {
             />
           </div>
 
-          <div className="order-2 shrink-0">
+          {/* Ultra-Simple Mobile Player Bar (replaces cramped 3-track timeline on phones) */}
+          <div className="order-2 border-b border-white/[0.07] bg-[#0c0d13] px-3 py-2 lg:hidden">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={!hasAudio || isExporting}
+                onClick={() => {
+                  setIsPreviewingCut(false);
+                  void audioEngine.togglePlayPause();
+                }}
+                aria-label={audioEngine.isPlaying ? 'توقف' : 'پخش'}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 shadow active:scale-95 disabled:opacity-40"
+              >
+                {audioEngine.isPlaying ? (
+                  <Pause className="h-4.5 w-4.5 fill-current" />
+                ) : (
+                  <Play className="ml-0.5 h-4.5 w-4.5 fill-current" />
+                )}
+              </button>
+
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <input
+                  type="range"
+                  dir="ltr"
+                  min={0}
+                  max={Math.max(1, audioEngine.duration)}
+                  step={0.1}
+                  value={Math.min(audioEngine.currentTime, Math.max(1, audioEngine.duration))}
+                  disabled={!hasAudio || isExporting}
+                  onChange={(e) => {
+                    setIsPreviewingCut(false);
+                    audioEngine.seek(Number(e.target.value));
+                  }}
+                  aria-label="جابجایی زمان پخش"
+                  className="studio-slider w-full"
+                />
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span dir="ltr" className="font-latin-mono tabular-nums text-zinc-200">
+                    {formatTimeDisplay(audioEngine.currentTime)} / {formatTimeDisplay(audioEngine.duration)}
+                  </span>
+                  {hasAudio && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('media');
+                        setIsTrimOpen((p) => !p);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                        trimRange.start > 0.05 ||
+                        (audioEngine.duration > 0 &&
+                          trimRange.end > 0 &&
+                          trimRange.end < audioEngine.duration - 0.05)
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <Scissors className="h-3 w-3" />
+                      بازه آهنگ
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="order-2 hidden shrink-0 lg:block">
             <TimelinePanel
             isPlaying={audioEngine.isPlaying}
             isPreviewingCut={isPreviewingCut}

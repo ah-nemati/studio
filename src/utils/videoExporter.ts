@@ -187,8 +187,10 @@ interface CachedSourceFrames {
   maxTime: number;
   width: number;
   height: number;
-  lastIdx: number;
-  lastBitmap: ImageBitmap | null;
+  primaryIdx: number;
+  primaryBitmap: ImageBitmap | null;
+  secondaryIdx: number;
+  secondaryBitmap: ImageBitmap | null;
 }
 
 interface SourceDeckPool {
@@ -283,7 +285,7 @@ class ExportSequenceVideoSampler {
     this.layout = layoutVideoSequence(this.clips, this.startOffset, sourceDurations);
     if (this.layout.items.length === 0) return;
 
-    // Allocate secondary decoder only for video sources that crossfade against themselves
+    // Allocate secondary decoder for any source that crossfades against itself (copied clips OR seamless loop wrap)
     const needsSecondaryFor = new Set<string>();
     for (let i = 1; i < this.layout.items.length; i++) {
       const prev = this.layout.items[i - 1];
@@ -294,6 +296,13 @@ class ExportSequenceVideoSampler {
         !this.animatedTracks.has(curr.clip.sourceId)
       ) {
         needsSecondaryFor.add(curr.clip.sourceId);
+      }
+    }
+    if (this.tailRepeat === 'loop' && this.layout.items.length > 0) {
+      const firstSrcId = this.layout.items[0].clip.sourceId;
+      const lastSrcId = this.layout.items[this.layout.items.length - 1].clip.sourceId;
+      if (firstSrcId === lastSrcId && !this.animatedTracks.has(firstSrcId)) {
+        needsSecondaryFor.add(firstSrcId);
       }
     }
 
@@ -384,7 +393,8 @@ class ExportSequenceVideoSampler {
         if (isCancelled()) return;
         const frac = frameCount > 1 ? i / (frameCount - 1) : 0;
         const t = minTime + frac * (maxTime - minTime);
-        await seekVideoElement(video, t, 600);
+        // Generous timeout so single-keyframe H.264 clips never skip or duplicate frames
+        await seekVideoElement(video, t, 2000);
         if (isCancelled()) return;
 
         sCtx.drawImage(video, 0, 0, w, h);
@@ -407,8 +417,10 @@ class ExportSequenceVideoSampler {
         maxTime,
         width: w,
         height: h,
-        lastIdx: -1,
-        lastBitmap: null,
+        primaryIdx: -1,
+        primaryBitmap: null,
+        secondaryIdx: -1,
+        secondaryBitmap: null,
       });
     } finally {
       scratch.width = 0;
@@ -436,13 +448,23 @@ class ExportSequenceVideoSampler {
       const span = Math.max(0.05, cache.maxTime - cache.minTime);
       const frac = Math.max(0, Math.min(1, (sample.sourceTime - cache.minTime) / span));
       const idx = Math.round(frac * (cache.frames.length - 1));
-      if (idx !== cache.lastIdx || !cache.lastBitmap) {
-        const nextBitmap = await createImageBitmap(cache.frames[idx]);
-        cache.lastBitmap?.close();
-        cache.lastBitmap = nextBitmap;
-        cache.lastIdx = idx;
+      // Separate bitmap slots prevent secondary crossfade fetch from closing primaryBitmap
+      if (preferSecondaryDeck) {
+        if (idx !== cache.secondaryIdx || !cache.secondaryBitmap) {
+          const nextBitmap = await createImageBitmap(cache.frames[idx]);
+          cache.secondaryBitmap?.close();
+          cache.secondaryBitmap = nextBitmap;
+          cache.secondaryIdx = idx;
+        }
+        return { source: cache.secondaryBitmap, width: cache.width, height: cache.height };
       }
-      return { source: cache.lastBitmap, width: cache.width, height: cache.height };
+      if (idx !== cache.primaryIdx || !cache.primaryBitmap) {
+        const nextBitmap = await createImageBitmap(cache.frames[idx]);
+        cache.primaryBitmap?.close();
+        cache.primaryBitmap = nextBitmap;
+        cache.primaryIdx = idx;
+      }
+      return { source: cache.primaryBitmap, width: cache.width, height: cache.height };
     }
 
     const pool = this.decks.get(sample.sourceId);
@@ -567,7 +589,8 @@ class ExportSequenceVideoSampler {
 
   dispose(): void {
     for (const cache of this.reverseCaches.values()) {
-      cache.lastBitmap?.close();
+      cache.primaryBitmap?.close();
+      cache.secondaryBitmap?.close();
     }
     this.reverseCaches.clear();
 

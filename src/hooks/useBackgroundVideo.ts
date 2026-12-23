@@ -522,19 +522,20 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
         ensureDeckSrc(deckKey, el, src);
         const playFwd =
           isPlaying && !sample.isBeforeStart && !sample.isEndedHold && clipSample.direction === 'forward';
-        const seekThreshold = isPlaying && clipSample.direction === 'reverse' ? 0.018 : 0.025;
+        const seekThreshold = isPlaying && clipSample.direction === 'reverse' ? 0.055 : 0.025;
         keepDeckSynced(
           el,
           clipSample.sourceTime,
           playFwd,
           clipSample.playbackRate,
           seekThreshold,
-          0.18,
+          0.22,
         );
         return el.readyState >= 2 && el.videoWidth > 0 ? { source: el } : null;
       };
 
-      const primaryOnA = sample.primary.clipIndex % 2 === 0;
+      const primaryCycle = sample.isLoopWrap ? Math.max(0, sample.cycleIndex - 1) : sample.cycleIndex;
+      const primaryOnA = (sample.primary.clipIndex + primaryCycle) % 2 === 0;
       const pEl = primaryOnA ? primaryEl : secondaryEl ?? primaryEl;
       const sEl = primaryOnA ? secondaryEl : primaryEl;
       const pKey = primaryOnA ? 'primary' : 'secondary';
@@ -562,8 +563,46 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
             primaryHeight: secondaryRes.height,
           };
         }
-      } else if (sEl && sEl !== pEl && !sEl.paused) {
-        sEl.pause();
+      } else if (sEl && sEl !== pEl) {
+        // Pre-seek the idle deck to the incoming clip/loop start ~1.2s ahead so transitions never stutter
+        const activeItem = layout.items[sample.primary.clipIndex];
+        let upcomingSourceId: string | null = null;
+        let upcomingTime = 0;
+
+        if (activeItem && !sample.isBeforeStart) {
+          const nextItem = layout.items[sample.primary.clipIndex + 1];
+          if (nextItem) {
+            const timeUntilNext = nextItem.timelineStart - songTime;
+            if (timeUntilNext > 0 && timeUntilNext <= 1.2) {
+              upcomingSourceId = nextItem.clip.sourceId;
+              upcomingTime =
+                nextItem.clip.direction === 'forward' ? nextItem.clipStart : nextItem.clipEnd;
+            }
+          } else if (tailRepeat === 'loop' && layout.sequenceDuration > 0.5) {
+            const firstItem = layout.items[0];
+            const remainingInCycle =
+              activeItem.clip.direction === 'forward'
+                ? (activeItem.clipEnd - sample.primary.sourceTime) / activeItem.playbackRate
+                : (sample.primary.sourceTime - activeItem.clipStart) / activeItem.playbackRate;
+            if (firstItem && remainingInCycle <= 1.6) {
+              upcomingSourceId = firstItem.clip.sourceId;
+              upcomingTime =
+                firstItem.clip.direction === 'forward' ? firstItem.clipStart : firstItem.clipEnd;
+            }
+          }
+        }
+
+        if (upcomingSourceId) {
+          const upSrc = sourcesRef.current.find((s) => s.id === upcomingSourceId);
+          if (upSrc && !upSrc.animatedTrack) {
+            ensureDeckSrc(sKey, sEl, upSrc);
+            keepDeckSynced(sEl, upcomingTime, false, 1, 0.04, 0.2);
+          } else if (!sEl.paused) {
+            sEl.pause();
+          }
+        } else if (!sEl.paused) {
+          sEl.pause();
+        }
       }
 
       if (primaryRes) {
