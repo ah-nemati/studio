@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FULLSCREEN_OUTPUT, type VideoSource, type VideoTailRepeatMode } from '../types/studio';
+import {
+  computeMatchedOutputDimensions,
+  FULLSCREEN_OUTPUT,
+  type VideoSource,
+  type VideoTailRepeatMode,
+} from '../types/studio';
 import {
   convertAnimatedTrackToMp4,
   decodeAnimatedMedia,
@@ -455,10 +460,14 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
       const src = sourcesRef.current.find((s) => s.id === sourceId);
       if (!src || !src.animatedTrack) return;
 
+      const matched = computeMatchedOutputDimensions(
+        src.animatedTrack.width,
+        src.animatedTrack.height,
+      );
       const { blob, ext } = await convertAnimatedTrackToMp4(
         src.animatedTrack,
-        FULLSCREEN_OUTPUT.width,
-        FULLSCREEN_OUTPUT.height,
+        matched.width,
+        matched.height,
         FULLSCREEN_OUTPUT.fps,
         onProgress,
       );

@@ -288,14 +288,21 @@ function drawStyledTextBox(
   const cleanText = text.trim();
   if (!cleanText || alpha <= 0.001) return null;
 
+  // Scale text proportionally so subtitles look equally balanced on portrait, square & landscape frames
+  const textScale = Math.max(0.75, Math.min(1.4, Math.min(width, height) / 1080));
+  const scaledFontSize = style.fontSize * textScale;
+  const scaledPadX = style.paddingX * textScale;
+  const scaledPadYBase = style.paddingY * textScale;
+  const scaledRadius = style.borderRadius * textScale;
+
   const fontMeta = getFontMeta(style.fontFamily);
   const safeWeight = getSafeFontWeight(style.fontFamily, style.fontWeight);
   const italicPrefix = style.italic && fontMeta.supportsItalic ? 'italic ' : '';
   const fallbackStack = isRTL ? '"Vazirmatn", Tahoma, sans-serif' : '"Inter", system-ui, sans-serif';
-  const fontSpec = `${italicPrefix}${safeWeight} ${style.fontSize}px "${style.fontFamily}", ${fallbackStack}`;
+  const fontSpec = `${italicPrefix}${safeWeight} ${scaledFontSize.toFixed(1)}px "${style.fontFamily}", ${fallbackStack}`;
 
   // Never apply letter-spacing to connected Persian/Arabic script (would break ligatures!)
-  const effectiveLetterSpacing = !isRTL && style.letterSpacing ? style.letterSpacing : 0;
+  const effectiveLetterSpacing = !isRTL && style.letterSpacing ? style.letterSpacing * textScale : 0;
 
   ctx.save();
   ctx.font = fontSpec;
@@ -304,9 +311,9 @@ function drawStyledTextBox(
   ctx.textBaseline = 'middle';
   applyCanvasLetterSpacing(ctx, effectiveLetterSpacing);
 
-  const horizontalMargin = 24;
+  const horizontalMargin = 24 * textScale;
   const maxBoxWidth = Math.max(200, width * 0.9);
-  const maxTextWidth = Math.max(120, maxBoxWidth - style.paddingX * 2);
+  const maxTextWidth = Math.max(120, maxBoxWidth - scaledPadX * 2);
 
   const rawLines = wrapTextLines(ctx, cleanText, maxTextWidth, isRTL);
   const renderLines = isRTL ? rawLines.map((line) => enforcePersianRTL(line)) : rawLines;
@@ -319,14 +326,14 @@ function drawStyledTextBox(
     }
   }
 
-  const extraPadY = isRTL ? (fontMeta.extraVerticalPad ?? 0) * (style.fontSize / 48) : 0;
-  const padY = style.paddingY + extraPadY;
+  const extraPadY = isRTL ? (fontMeta.extraVerticalPad ?? 0) * (scaledFontSize / 48) : 0;
+  const padY = scaledPadYBase + extraPadY;
   const baseLineMult = fontMeta.lineHeightMultiplier;
   const userLineScale = Math.max(0.8, Math.min(1.8, style.lineHeightScale ?? 1));
-  const lineHeight = style.fontSize * baseLineMult * userLineScale;
+  const lineHeight = scaledFontSize * baseLineMult * userLineScale;
   const textBlockHeight = renderLines.length * lineHeight;
 
-  const boxWidth = Math.min(maxBoxWidth, Math.ceil(widestLine + style.paddingX * 2));
+  const boxWidth = Math.min(maxBoxWidth, Math.ceil(widestLine + scaledPadX * 2));
   const boxHeight = Math.ceil(textBlockHeight + padY * 2);
 
   const rawCenterX = normalizedPos.x * width;
@@ -347,7 +354,7 @@ function drawStyledTextBox(
 
   if (style.boxOpacity > 0) {
     const bgAlpha = Math.max(0, Math.min(100, style.boxOpacity)) / 100;
-    drawRoundedRectPath(ctx, boxX, boxY, boxWidth, boxHeight, style.borderRadius);
+    drawRoundedRectPath(ctx, boxX, boxY, boxWidth, boxHeight, scaledRadius);
     ctx.fillStyle = hexToRgba(style.boxColor, bgAlpha);
     ctx.fill();
 
@@ -373,7 +380,7 @@ function drawStyledTextBox(
     if (glowAmount > 0) {
       ctx.save();
       ctx.shadowColor = hexToRgba(style.textColor, 0.45 + glowAmount * 0.004);
-      ctx.shadowBlur = Math.max(10, (style.fontSize * 0.55 * glowAmount) / 100);
+      ctx.shadowBlur = Math.max(10, (scaledFontSize * 0.55 * glowAmount) / 100);
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
       ctx.fillStyle = style.textColor;
@@ -385,15 +392,15 @@ function drawStyledTextBox(
       ctx.save();
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      ctx.lineWidth = Math.max(2.5, style.fontSize * 0.075);
+      ctx.lineWidth = Math.max(2.5, scaledFontSize * 0.075);
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
       ctx.strokeText(line, centerX, lineY);
       ctx.restore();
 
       ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = Math.max(8, style.fontSize * 0.24);
+      ctx.shadowBlur = Math.max(8, scaledFontSize * 0.24);
       ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = Math.max(2, style.fontSize * 0.055);
+      ctx.shadowOffsetY = Math.max(2, scaledFontSize * 0.055);
     } else {
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
@@ -422,7 +429,7 @@ function drawStyledTextBox(
         boxY - 6,
         boxWidth + 12,
         boxHeight + 12,
-        Math.max(8, style.borderRadius + 4),
+        Math.max(8, scaledRadius + 4),
       );
       ctx.stroke();
       ctx.setLineDash([]);

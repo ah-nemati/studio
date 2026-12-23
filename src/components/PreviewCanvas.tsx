@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, Move, RotateCcw } from 'lucide-react';
 import type {
-  AspectRatioKey,
   BackgroundConfig,
   BoxBounds,
   BoxPosition,
@@ -11,14 +10,13 @@ import type {
   TrackPositions,
   TrackStyle,
 } from '../types/studio';
-import { ASPECT_RATIOS } from '../types/studio';
 import { renderStudioFrame, type BackgroundVideoFrame } from '../utils/canvasRenderer';
 import { ensureFontsLoadedForStyles } from '../utils/fontLoader';
 import { getActiveCue } from '../utils/subtitleParser';
 
 interface PreviewCanvasProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
-  aspectRatio: AspectRatioKey;
+  outputDims: { width: number; height: number };
   currentTime: number;
   isPlaying: boolean;
   isExporting: boolean;
@@ -68,7 +66,7 @@ function hitTestBounds(
 
 export function PreviewCanvas({
   canvasRef,
-  aspectRatio,
+  outputDims,
   currentTime,
   isPlaying,
   isExporting,
@@ -103,7 +101,7 @@ export function PreviewCanvas({
   const [showCenterSnapGuide, setShowCenterSnapGuide] = useState(false);
   const [fontsLoadedTick, setFontsLoadedTick] = useState(0);
 
-  const dims = ASPECT_RATIOS[aspectRatio];
+  const dims = outputDims;
 
   const overlayFontsKey = textOverlays
     .map((o) => `${o.style.fontFamily}-${o.style.fontWeight}-${o.style.italic ? 'i' : 'n'}`)

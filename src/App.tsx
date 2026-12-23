@@ -33,6 +33,7 @@ import type {
   VideoTailRepeatMode,
 } from './types/studio';
 import {
+  computeMatchedOutputDimensions,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_ORIGINAL_STYLE,
@@ -163,6 +164,27 @@ export function App() {
   );
 
   const hasActiveVideo = backgroundMode === 'video' && videoLayout.items.length > 0;
+
+  // Auto-match output frame dimensions to the active media's exact aspect ratio
+  // so portrait, square, and landscape photos/videos/GIFs are NEVER cropped.
+  const outputDims = useMemo(() => {
+    if (hasActiveVideo) {
+      const firstClip = videoLayout.items[0]?.clip;
+      const firstSource = firstClip
+        ? videoEngine.sources.find((s) => s.id === firstClip.sourceId)
+        : undefined;
+      if (firstSource?.info.width && firstSource?.info.height) {
+        return computeMatchedOutputDimensions(firstSource.info.width, firstSource.info.height);
+      }
+    }
+    if (backgroundImage && backgroundImage.naturalWidth > 0 && backgroundImage.naturalHeight > 0) {
+      return computeMatchedOutputDimensions(
+        backgroundImage.naturalWidth,
+        backgroundImage.naturalHeight,
+      );
+    }
+    return { width: FULLSCREEN_OUTPUT.width, height: FULLSCREEN_OUTPUT.height };
+  }, [hasActiveVideo, videoLayout.items, videoEngine.sources, backgroundImage]);
 
   // Reset trim bounds when a new song loads
   useEffect(() => {
@@ -624,6 +646,7 @@ export function App() {
       audioBlob: audioEngine.getAudioBlob(),
       ensureAudioGraphReady: audioEngine.ensureAudioGraphReady,
       aspectRatio: '16:9',
+      outputDims,
       quality: FULLSCREEN_OUTPUT.quality,
       fps: FULLSCREEN_OUTPUT.fps,
       compression: FULLSCREEN_OUTPUT.compression,
@@ -667,6 +690,7 @@ export function App() {
     hasActiveVideo,
     backgroundMode,
     aspectRatio,
+    outputDims,
     exportSettings,
     trimRange.start,
     trimRange.end,
@@ -746,9 +770,9 @@ export function App() {
 
         <div className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-200">
           <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
-          <span className="font-medium">خروجی واحد تمام‌صفحه</span>
+          <span className="font-medium">تمام‌صفحه بدون برش</span>
           <span dir="ltr" className="font-latin-mono rounded-md bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-zinc-300">
-            1920×1080 • MP4
+            {outputDims.width}×{outputDims.height} • MP4
           </span>
         </div>
 
@@ -934,7 +958,7 @@ export function App() {
         <div className="order-1 flex min-h-0 min-w-0 flex-1 flex-col lg:order-2">
           <PreviewCanvas
             canvasRef={canvasRef}
-            aspectRatio={aspectRatio}
+            outputDims={outputDims}
             currentTime={audioEngine.currentTime}
             isPlaying={audioEngine.isPlaying}
             isExporting={isExporting}
@@ -1012,6 +1036,7 @@ export function App() {
       <ExportModal
         isOpen={isExportModalOpen}
         progress={exportProgress}
+        outputDims={outputDims}
         motionLevel={getMotionLevel(backgroundConfig, hasActiveVideo)}
         videoSummaryLabel={videoBadgeLabel}
         audioDuration={audioEngine.duration}

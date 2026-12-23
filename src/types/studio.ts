@@ -18,6 +18,33 @@ export const FULLSCREEN_OUTPUT = {
   compression: 'balanced' as ExportCompressionMode,
 };
 
+/**
+ * Computes codec-safe (even-integer, <= 1080p pixel budget) output dimensions that match
+ * the uploaded photo/video/GIF's exact aspect ratio — guaranteeing ZERO cropping and
+ * ZERO black/blurred borders on portrait, square, or landscape media.
+ */
+export function computeMatchedOutputDimensions(
+  mediaWidth?: number,
+  mediaHeight?: number,
+): { width: number; height: number } {
+  const w = Number.isFinite(mediaWidth) && (mediaWidth ?? 0) > 0 ? (mediaWidth as number) : 0;
+  const h = Number.isFinite(mediaHeight) && (mediaHeight ?? 0) > 0 ? (mediaHeight as number) : 0;
+  if (w <= 0 || h <= 0) {
+    return { width: FULLSCREEN_OUTPUT.width, height: FULLSCREEN_OUTPUT.height };
+  }
+
+  const MAX_LONG_SIDE = 1920;
+  const MAX_PIXELS = 1920 * 1080; // 2,073,600 px — H.264 High Level 4.2 universal safe ceiling
+  const longSide = Math.max(w, h);
+  const scale = Math.min(MAX_LONG_SIDE / longSide, Math.sqrt(MAX_PIXELS / (w * h)));
+  const floorEven = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+
+  return {
+    width: floorEven(w * scale),
+    height: floorEven(h * scale),
+  };
+}
+
 export const ASPECT_RATIOS: Record<AspectRatioKey, AspectRatioConfig> = {
   '16:9': {
     key: '16:9',

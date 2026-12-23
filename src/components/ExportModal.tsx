@@ -27,6 +27,7 @@ import { formatDurationMs, formatTimeDisplay } from '../utils/subtitleParser';
 interface ExportModalProps {
   isOpen: boolean;
   progress: ExportProgress;
+  outputDims: { width: number; height: number };
   motionLevel: MotionLevel;
   videoSummaryLabel?: string | null;
   audioDuration: number;
@@ -65,6 +66,7 @@ function estimateFullscreenSizeMb(motionLevel: MotionLevel, durationSec: number)
 export function ExportModal({
   isOpen,
   progress,
+  outputDims,
   motionLevel,
   videoSummaryLabel,
   audioDuration,
@@ -175,7 +177,7 @@ export function ExportModal({
               </h1>
               <p dir="ltr" className="font-latin-mono text-right text-xs text-zinc-400">
                 {isConfigure
-                  ? `${FULLSCREEN_OUTPUT.width}×${FULLSCREEN_OUTPUT.height} • ${FULLSCREEN_OUTPUT.fps} FPS • MP4`
+                  ? `${outputDims.width}×${outputDims.height} • ${FULLSCREEN_OUTPUT.fps} FPS • MP4`
                   : `${progress.width}×${progress.height} • ${progress.fps} FPS • ${codecLabel}`}
               </p>
             </div>
@@ -208,13 +210,13 @@ export function ExportModal({
                       خروجی واحد تمام‌صفحه (Full HD MP4)
                     </div>
                     <div className="mt-0.5 text-[11px] text-zinc-300">
-                      تمام‌کادر بدون حاشیه مشکی • سازگار با تمام دستگاه‌ها
+                      مطابق اندازه اصلی عکس/ویدیو • بدون برش و بدون حاشیه مشکی
                     </div>
                   </div>
                 </div>
                 <div className="shrink-0 text-left" dir="ltr">
                   <div className="font-latin-mono text-xs font-bold text-sky-300">
-                    {FULLSCREEN_OUTPUT.width}×{FULLSCREEN_OUTPUT.height}
+                    {outputDims.width}×{outputDims.height}
                   </div>
                   <div className="font-latin-mono text-[10px] text-zinc-400">
                     {estimateFullscreenSizeMb(motionLevel, activeClipDuration)}
