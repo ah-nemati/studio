@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { VideoSource, VideoTailRepeatMode } from '../types/studio';
+import { FULLSCREEN_OUTPUT, type VideoSource, type VideoTailRepeatMode } from '../types/studio';
+import {
+  convertAnimatedTrackToMp4,
+  decodeAnimatedMedia,
+  disposeAnimatedTrack,
+  sampleAnimatedFrame,
+} from '../utils/animatedMedia';
 import type { BackgroundVideoFrame } from '../utils/canvasRenderer';
+import { isAnimatedCandidateFile, isAnimatedWebpFile } from '../utils/mediaFormats';
 import {
   resolveSequencePlaybackSample,
   type VideoSequenceLayout,
 } from '../utils/videoTimeline';
 
 const VIDEO_LOAD_ERROR =
-  'این فرمت یا کدک ویدیو در مرورگر پشتیبانی نمی‌شود. لطفاً فایل MP4 (H.264) یا WebM امتحان کنید.';
+  'مرورگر قادر به پخش کدک این فایل نیست. لطفاً فرمت‌های MP4، WebM، MOV، MKV یا GIF استفاده کنید.';
 
 function keepDeckSynced(
   video: HTMLVideoElement,
@@ -57,7 +64,7 @@ function keepDeckSynced(
 
 function probeVideoFile(
   url: string,
-  timeoutMs = 6000,
+  timeoutMs = 7000,
 ): Promise<{ duration: number; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const probe = document.createElement('video');
@@ -79,7 +86,7 @@ function probeVideoFile(
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error('زمان خواندن مشخصات ویدیو به پایان رسید.'));
+      reject(new Error('زمان خواندن مشخصات فایل ویدیو به پایان رسید.'));
     }, timeoutMs);
 
     const onMeta = () => {
@@ -220,6 +227,10 @@ export interface BackgroundVideoEngine {
   addVideoFile: (file: File) => Promise<VideoSource | null>;
   removeSource: (sourceId: string) => void;
   clearAllSources: () => void;
+  convertSourceToMp4: (
+    sourceId: string,
+    onProgress?: (percent: number) => void,
+  ) => Promise<void>;
   pause: () => void;
   syncSequenceToSongTime: (
     songTime: number,
@@ -263,15 +274,12 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
         setFrameRevision((prev) => prev + 1);
       }
     };
-
-    const bumpAlways = () => {
-      setFrameRevision((prev) => prev + 1);
-    };
+    const bumpAlways = () => setFrameRevision((prev) => prev + 1);
 
     primary.addEventListener('loadeddata', bumpAlways);
     primary.addEventListener('seeked', bumpIfPaused);
     if (secondary) {
-      secondary.addEventListener('loadeddata', bumpIfPaused);
+      secondary.addEventListener('loadeddata', bumpAlways);
       secondary.addEventListener('seeked', bumpIfPaused);
     }
 
@@ -279,7 +287,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
       primary.removeEventListener('loadeddata', bumpAlways);
       primary.removeEventListener('seeked', bumpIfPaused);
       if (secondary) {
-        secondary.removeEventListener('loadeddata', bumpIfPaused);
+        secondary.removeEventListener('loadeddata', bumpAlways);
         secondary.removeEventListener('seeked', bumpIfPaused);
       }
     };
@@ -289,6 +297,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
     return () => {
       for (const s of sourcesRef.current) {
         URL.revokeObjectURL(s.url);
+        disposeAnimatedTrack(s.animatedTrack);
       }
     };
   }, []);
@@ -310,6 +319,45 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
 
   const addVideoFile = useCallback(async (file: File): Promise<VideoSource | null> => {
     setError(null);
+
+    // Handle animated GIF, APNG, and animated WebP natively -> works on timeline + converts to MP4!
+    const isAnimated = isAnimatedCandidateFile(file) || (await isAnimatedWebpFile(file));
+    if (isAnimated) {
+      try {
+        const track = await decodeAnimatedMedia(file);
+        if (!track) {
+          setError('این فایل GIF/تصویر متحرک قابل خواندن نیست یا تنها یک فریم دارد.');
+          return null;
+        }
+        const url = URL.createObjectURL(file);
+        sourceCounter += 1;
+        const newSource: VideoSource = {
+          id: `gsrc-${Date.now().toString(36)}-${sourceCounter}`,
+          blob: file,
+          url,
+          duration: track.totalDuration,
+          mediaKind: 'gif',
+          animatedTrack: track,
+          thumbnails: track.thumbnails,
+          info: {
+            name: file.name,
+            size: file.size,
+            width: track.width,
+            height: track.height,
+            duration: track.totalDuration,
+            isDemo: false,
+          },
+        };
+        setSources((prev) => [...prev, newSource]);
+        setFrameRevision((prev) => prev + 1);
+        return newSource;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'خطا در خواندن فایل GIF.');
+        return null;
+      }
+    }
+
+    // Standard video container (MP4, WebM, MOV, MKV, AVI, OGV, 3GP, ...)
     const url = URL.createObjectURL(file);
     try {
       const meta = await probeVideoFile(url);
@@ -319,6 +367,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
         blob: file,
         url,
         duration: meta.duration,
+        mediaKind: 'video',
         info: {
           name: file.name,
           size: file.size,
@@ -331,7 +380,6 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
 
       setSources((prev) => [...prev, newSource]);
 
-      // Extract real filmstrip thumbnails asynchronously without blocking video readiness
       void extractVideoThumbnails(url, meta.duration, 6).then((thumbs) => {
         if (thumbs.length === 0) return;
         setSources((prev) =>
@@ -339,7 +387,6 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
         );
       });
 
-      // Preload primary deck immediately if it is currently empty
       const primary = primaryVideoRef.current;
       if (primary && !deckSourceRef.current.primary) {
         primary.muted = true;
@@ -362,6 +409,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
       const target = prev.find((s) => s.id === sourceId);
       if (target) {
         URL.revokeObjectURL(target.url);
+        disposeAnimatedTrack(target.animatedTrack);
       }
       return prev.filter((s) => s.id !== sourceId);
     });
@@ -384,6 +432,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
   const clearAllSources = useCallback(() => {
     for (const s of sourcesRef.current) {
       URL.revokeObjectURL(s.url);
+      disposeAnimatedTrack(s.animatedTrack);
     }
     if (primaryVideoRef.current) {
       primaryVideoRef.current.pause();
@@ -401,6 +450,30 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
     setFrameRevision((prev) => prev + 1);
   }, []);
 
+  const convertSourceToMp4 = useCallback(
+    async (sourceId: string, onProgress?: (percent: number) => void): Promise<void> => {
+      const src = sourcesRef.current.find((s) => s.id === sourceId);
+      if (!src || !src.animatedTrack) return;
+
+      const { blob, ext } = await convertAnimatedTrackToMp4(
+        src.animatedTrack,
+        FULLSCREEN_OUTPUT.width,
+        FULLSCREEN_OUTPUT.height,
+        FULLSCREEN_OUTPUT.fps,
+        onProgress,
+      );
+
+      const baseName = src.info.name.replace(/\.[^.]+$/, '') || 'converted';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseName}-fullscreen.${ext}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    },
+    [],
+  );
+
   const pause = useCallback(() => {
     isSongPlayingRef.current = false;
     primaryVideoRef.current?.pause();
@@ -417,62 +490,79 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
       isSongPlayingRef.current = isPlaying;
       const primaryEl = primaryVideoRef.current;
       const secondaryEl = secondaryVideoRef.current;
-      if (!primaryEl || layout.items.length === 0) return null;
+      if (layout.items.length === 0) return null;
 
       const sample = resolveSequencePlaybackSample(songTime, layout, tailRepeat);
       if (!sample) return null;
 
-      const primarySource = sourcesRef.current.find((s) => s.id === sample.primary.sourceId);
-      if (!primarySource) return null;
+      const resolveOne = (
+        clipSample: typeof sample.primary,
+        deckKey: 'primary' | 'secondary',
+        el: HTMLVideoElement | null,
+      ): { source: HTMLVideoElement | ImageBitmap; width?: number; height?: number } | null => {
+        const src = sourcesRef.current.find((s) => s.id === clipSample.sourceId);
+        if (!src) return null;
 
-      // Alternate decks by clip index parity during crossfades so clips hand off smoothly
+        if (src.animatedTrack) {
+          if (el && !el.paused) el.pause();
+          const bmp = sampleAnimatedFrame(src.animatedTrack, clipSample.sourceTime);
+          return bmp ? { source: bmp, width: bmp.width, height: bmp.height } : null;
+        }
+
+        if (!el) return null;
+        ensureDeckSrc(deckKey, el, src);
+        const playFwd =
+          isPlaying && !sample.isBeforeStart && !sample.isEndedHold && clipSample.direction === 'forward';
+        const seekThreshold = isPlaying && clipSample.direction === 'reverse' ? 0.018 : 0.025;
+        keepDeckSynced(
+          el,
+          clipSample.sourceTime,
+          playFwd,
+          clipSample.playbackRate,
+          seekThreshold,
+          0.18,
+        );
+        return el.readyState >= 2 && el.videoWidth > 0 ? { source: el } : null;
+      };
+
       const primaryOnA = sample.primary.clipIndex % 2 === 0;
       const pEl = primaryOnA ? primaryEl : secondaryEl ?? primaryEl;
       const sEl = primaryOnA ? secondaryEl : primaryEl;
       const pKey = primaryOnA ? 'primary' : 'secondary';
       const sKey = primaryOnA ? 'secondary' : 'primary';
 
-      ensureDeckSrc(pKey, pEl, primarySource);
+      const primaryRes = resolveOne(sample.primary, pKey, pEl);
 
-      const pPlayForward =
-        isPlaying && !sample.isBeforeStart && !sample.isEndedHold && sample.primary.direction === 'forward';
-      const pSeekThreshold = isPlaying && sample.primary.direction === 'reverse' ? 0.018 : 0.025;
-      keepDeckSynced(pEl, sample.primary.sourceTime, pPlayForward, sample.primary.playbackRate, pSeekThreshold, 0.18);
-
-      if (sample.secondary && sEl && sEl !== pEl) {
-        const secSource = sourcesRef.current.find((s) => s.id === sample.secondary?.sourceId);
-        if (secSource) {
-          ensureDeckSrc(sKey, sEl, secSource);
-          const sPlayForward =
-            isPlaying && !sample.isBeforeStart && !sample.isEndedHold && sample.secondary.direction === 'forward';
-          const sSeekThreshold = isPlaying && sample.secondary.direction === 'reverse' ? 0.018 : 0.025;
-          keepDeckSynced(
-            sEl,
-            sample.secondary.sourceTime,
-            sPlayForward,
-            sample.secondary.playbackRate,
-            sSeekThreshold,
-            0.18,
-          );
-
-          const pReady = pEl.readyState >= 2 && pEl.videoWidth > 0;
-          const sReady = sEl.readyState >= 2 && sEl.videoWidth > 0;
-          if (pReady && sReady) {
-            return { primary: pEl, secondary: sEl, blendAlpha: sample.blendAlpha };
-          }
-          if (sReady) return { primary: sEl };
-          if (pReady) return { primary: pEl };
-          return null;
+      if (sample.secondary) {
+        const secondaryRes = resolveOne(sample.secondary, sKey, sEl !== pEl ? sEl : null);
+        if (primaryRes && secondaryRes) {
+          return {
+            primary: primaryRes.source,
+            primaryWidth: primaryRes.width,
+            primaryHeight: primaryRes.height,
+            secondary: secondaryRes.source,
+            secondaryWidth: secondaryRes.width,
+            secondaryHeight: secondaryRes.height,
+            blendAlpha: sample.blendAlpha,
+          };
+        }
+        if (secondaryRes) {
+          return {
+            primary: secondaryRes.source,
+            primaryWidth: secondaryRes.width,
+            primaryHeight: secondaryRes.height,
+          };
         }
       } else if (sEl && sEl !== pEl && !sEl.paused) {
         sEl.pause();
       }
 
-      if (pEl.readyState >= 2 && pEl.videoWidth > 0) {
-        return { primary: pEl };
-      }
-      if (sEl && sEl !== pEl && sEl.readyState >= 2 && sEl.videoWidth > 0) {
-        return { primary: sEl };
+      if (primaryRes) {
+        return {
+          primary: primaryRes.source,
+          primaryWidth: primaryRes.width,
+          primaryHeight: primaryRes.height,
+        };
       }
       return null;
     },
@@ -489,6 +579,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
     addVideoFile,
     removeSource,
     clearAllSources,
+    convertSourceToMp4,
     pause,
     syncSequenceToSongTime,
   };

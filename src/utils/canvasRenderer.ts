@@ -42,7 +42,6 @@ export interface RenderFrameParams {
   translationDirection?: TextDirection;
   textOverlays?: TextOverlay[];
   positions: TrackPositions;
-  frequencyData: Uint8Array | null;
   /** Preview-only interactive state (disabled during video export) */
   interactive?: {
     hoveredId: string | null;
@@ -174,48 +173,25 @@ function resolveDrawableSource(
   return { source: raw, width: w, height: h };
 }
 
-function getKenBurnsTransform(
-  width: number,
-  height: number,
-  currentTime: number,
-  enabled: boolean,
-): { scale: number; panX: number; panY: number } {
-  if (!enabled) {
-    return { scale: 1, panX: 0, panY: 0 };
-  }
-  const cycleSeconds = 28;
-  const phase = (currentTime / cycleSeconds) * Math.PI * 2;
-  return {
-    scale: 1 + 0.06 * (1 - Math.cos(phase)),
-    panX: Math.sin(phase * 0.5) * width * 0.018,
-    panY: Math.cos(phase * 0.5) * height * 0.012,
-  };
-}
-
 function drawFittedMedia(
   ctx: CanvasRenderingContext2D,
   media: ResolvedMediaSource,
   width: number,
   height: number,
-  mode: 'cover' | 'contain',
   blurPx: number,
-  kenBurns: { scale: number; panX: number; panY: number },
   alpha: number,
 ): void {
   if (alpha <= 0.001) return;
 
   const blurMargin = blurPx > 0 ? blurPx * 3 : 0;
-  const targetW = mode === 'cover' ? width + blurMargin * 2 : width;
-  const targetH = mode === 'cover' ? height + blurMargin * 2 : height;
-  const fitScale =
-    mode === 'cover'
-      ? Math.max(targetW / media.width, targetH / media.height)
-      : Math.min(targetW / media.width, targetH / media.height);
+  const targetW = width + blurMargin * 2;
+  const targetH = height + blurMargin * 2;
+  const fitScale = Math.max(targetW / media.width, targetH / media.height);
 
-  const drawW = media.width * fitScale * kenBurns.scale;
-  const drawH = media.height * fitScale * kenBurns.scale;
-  const drawX = (width - drawW) / 2 + kenBurns.panX;
-  const drawY = (height - drawH) / 2 + kenBurns.panY;
+  const drawW = media.width * fitScale;
+  const drawH = media.height * fitScale;
+  const drawX = (width - drawW) / 2;
+  const drawY = (height - drawH) / 2;
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -229,7 +205,6 @@ function drawBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  currentTime: number,
   image: HTMLImageElement | null,
   videoFrame: BackgroundVideoFrame | null | undefined,
   config: BackgroundConfig,
@@ -254,35 +229,10 @@ function drawBackground(
   const primaryMedia = primaryVideo ?? fallbackImage;
 
   if (primaryMedia) {
-    const kenBurns = getKenBurnsTransform(width, height, currentTime, config.kenBurns);
-
-    if (config.fit === 'contain') {
-      const backdropBlur = Math.max(20, config.blur);
-      drawFittedMedia(ctx, primaryMedia, width, height, 'cover', backdropBlur, { scale: 1.06, panX: 0, panY: 0 }, 1);
-      if (secondaryVideo && blendAlpha > 0.001) {
-        drawFittedMedia(
-          ctx,
-          secondaryVideo,
-          width,
-          height,
-          'cover',
-          backdropBlur,
-          { scale: 1.06, panX: 0, panY: 0 },
-          blendAlpha,
-        );
-      }
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-      ctx.fillRect(0, 0, width, height);
-
-      drawFittedMedia(ctx, primaryMedia, width, height, 'contain', config.blur, kenBurns, 1);
-      if (secondaryVideo && blendAlpha > 0.001) {
-        drawFittedMedia(ctx, secondaryVideo, width, height, 'contain', config.blur, kenBurns, blendAlpha);
-      }
-    } else {
-      drawFittedMedia(ctx, primaryMedia, width, height, 'cover', config.blur, kenBurns, 1);
-      if (secondaryVideo && blendAlpha > 0.001) {
-        drawFittedMedia(ctx, secondaryVideo, width, height, 'cover', config.blur, kenBurns, blendAlpha);
-      }
+    // Always fill full-screen edge-to-edge (no borders/letterbox bars)
+    drawFittedMedia(ctx, primaryMedia, width, height, config.blur, 1);
+    if (secondaryVideo && blendAlpha > 0.001) {
+      drawFittedMedia(ctx, secondaryVideo, width, height, config.blur, blendAlpha);
     }
   } else {
     const grad = ctx.createLinearGradient(0, 0, width, height);
@@ -310,58 +260,6 @@ function drawBackground(
   if (dimAlpha > 0) {
     ctx.fillStyle = `rgba(0, 0, 0, ${dimAlpha.toFixed(4)})`;
     ctx.fillRect(0, 0, width, height);
-  }
-
-  ctx.restore();
-}
-
-function drawVisualizer(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  frequencyData: Uint8Array | null,
-): void {
-  const barCount = 48;
-  const spanWidth = width * 0.66;
-  const startX = (width - spanWidth) / 2;
-  const step = spanWidth / barCount;
-  const barWidth = Math.max(4, step * 0.54);
-  const bottomY = height - Math.round(height * 0.032);
-  const maxBarHeight = Math.round(Math.min(height * 0.12, 160));
-  const minBarHeight = Math.max(4, Math.round(height * 0.004));
-
-  ctx.save();
-
-  const barGrad = ctx.createLinearGradient(startX, bottomY - maxBarHeight, startX + spanWidth, bottomY);
-  barGrad.addColorStop(0, 'rgba(56, 189, 248, 0.62)');
-  barGrad.addColorStop(0.5, 'rgba(129, 140, 248, 0.72)');
-  barGrad.addColorStop(1, 'rgba(251, 191, 36, 0.62)');
-  ctx.fillStyle = barGrad;
-
-  const half = barCount / 2;
-  const binCount = frequencyData ? Math.min(frequencyData.length, 64) : 0;
-
-  for (let i = 0; i < barCount; i++) {
-    const distFromCenter = Math.abs(i - (half - 0.5)) / half;
-    let level = 0;
-
-    if (frequencyData && binCount > 0) {
-      const binIdx = Math.min(
-        binCount - 1,
-        Math.floor(Math.pow(distFromCenter, 1.25) * (binCount * 0.72)),
-      );
-      const raw = frequencyData[binIdx] / 255;
-      level = Math.pow(raw, 1.35) * (1 - distFromCenter * 0.22);
-    }
-
-    const h = Math.round(minBarHeight + level * (maxBarHeight - minBarHeight));
-    const x = Math.round(startX + i * step + (step - barWidth) / 2);
-    const y = bottomY - h;
-    const w = Math.round(barWidth);
-
-    ctx.globalAlpha = level > 0.01 ? 0.35 + level * 0.55 : 0.18;
-    drawRoundedRectPath(ctx, x, y, w, h, w / 2);
-    ctx.fill();
   }
 
   ctx.restore();
@@ -624,7 +522,6 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
     translationDirection = 'auto',
     textOverlays = [],
     positions,
-    frequencyData,
     interactive,
   } = params;
 
@@ -638,13 +535,8 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
   ctx.imageSmoothingQuality = 'high';
   ctx.scale(scaleX, scaleY);
 
-  // 1. Background video or image
-  drawBackground(ctx, width, height, currentTime, backgroundImage, backgroundVideo, backgroundConfig);
-
-  // 2. Optional audio spectrum visualizer
-  if (backgroundConfig.showVisualizer) {
-    drawVisualizer(ctx, width, height, frequencyData);
-  }
+  // 1. Background video or image (full-screen cover)
+  drawBackground(ctx, width, height, backgroundImage, backgroundVideo, backgroundConfig);
 
   const bounds: Record<string, BoxBounds> = {};
 

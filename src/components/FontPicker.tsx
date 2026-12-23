@@ -7,10 +7,12 @@ import {
   type FontFamilyOption,
 } from '../types/studio';
 
+type FontFilterTab = 'all' | 'calligraphy' | FontCategory;
+
 interface FontPickerProps {
   value: FontFamilyOption;
   onChange: (font: FontFamilyOption) => void;
-  defaultCategory?: FontCategory | 'all';
+  defaultCategory?: FontFilterTab;
   disabled?: boolean;
   label?: string;
 }
@@ -24,7 +26,7 @@ export function FontPicker({
 }: FontPickerProps) {
   const [open, setOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
-  const [category, setCategory] = useState<FontCategory | 'all'>(defaultCategory);
+  const [filter, setFilter] = useState<FontFilterTab>(defaultCategory);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const labelId = useId();
   const listboxId = useId();
@@ -36,7 +38,7 @@ export function FontPicker({
       if (!prev && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const spaceBelow = window.innerHeight - rect.bottom;
-        setOpenUpward(spaceBelow < 330 && rect.top > spaceBelow);
+        setOpenUpward(spaceBelow < 350 && rect.top > spaceBelow);
       }
       return !prev;
     });
@@ -64,9 +66,11 @@ export function FontPicker({
   }, [open]);
 
   const filteredFonts =
-    category === 'all'
+    filter === 'all'
       ? FONT_OPTIONS
-      : FONT_OPTIONS.filter((opt) => opt.category === category);
+      : filter === 'calligraphy'
+        ? FONT_OPTIONS.filter((opt) => opt.isCalligraphy)
+        : FONT_OPTIONS.filter((opt) => opt.category === filter);
 
   return (
     <div ref={containerRef} className="relative space-y-1">
@@ -98,8 +102,8 @@ export function FontPicker({
               }}
             >
               {currentMeta.persianName}
-              <span className="mr-1.5 font-sans text-[11px] font-normal text-zinc-400">
-                {currentMeta.category === 'persian' ? 'فارسی' : currentMeta.label}
+              <span className="mr-1.5 font-sans text-[10px] font-normal text-zinc-400">
+                {currentMeta.hint}
               </span>
             </div>
           </div>
@@ -120,19 +124,20 @@ export function FontPicker({
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
-          {/* Category Filter */}
-          <div className="grid grid-cols-3 gap-1 border-b border-white/[0.07] bg-black/30 p-1.5">
+          {/* 4-Tab Category Filter (including dedicated Nastaliq / Calligraphy tab) */}
+          <div className="grid grid-cols-4 gap-1 border-b border-white/[0.07] bg-black/30 p-1.5">
             {([
               { id: 'all', label: 'همه' },
+              { id: 'calligraphy', label: 'نستعلیق' },
               { id: 'persian', label: 'فارسی' },
               { id: 'latin', label: 'انگلیسی' },
-            ] as { id: FontCategory | 'all'; label: string }[]).map((tab) => (
+            ] as { id: FontFilterTab; label: string }[]).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setCategory(tab.id)}
-                className={`rounded-lg py-1 text-[11px] font-semibold transition ${
-                  category === tab.id
+                onClick={() => setFilter(tab.id)}
+                className={`rounded-lg py-1 text-[10px] font-semibold transition ${
+                  filter === tab.id
                     ? 'bg-sky-500 text-zinc-950'
                     : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
                 }`}
@@ -146,6 +151,10 @@ export function FontPicker({
             {filteredFonts.map((opt) => {
               const selected = opt.value === value;
               const isPersian = opt.category === 'persian';
+              const isTallNastaliq =
+                opt.value === 'IranNastaliq' ||
+                opt.value === 'Noto Nastaliq Urdu' ||
+                opt.value === 'Gulzar';
               return (
                 <button
                   key={opt.value}
@@ -163,9 +172,11 @@ export function FontPicker({
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold text-zinc-100">{opt.persianName}</span>
-                      <span className="rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-xs font-semibold text-zinc-100">
+                        {opt.persianName}
+                      </span>
+                      <span className="shrink-0 rounded bg-white/[0.07] px-1.5 py-0.5 text-[9px] text-zinc-400">
                         {opt.hint}
                       </span>
                     </div>
@@ -174,9 +185,9 @@ export function FontPicker({
 
                   <span
                     dir={isPersian ? 'rtl' : 'ltr'}
-                    className={`w-full truncate text-base leading-relaxed ${
+                    className={`w-full truncate leading-relaxed ${
                       isPersian ? 'text-right text-amber-100' : 'text-left text-sky-100'
-                    } ${opt.value === 'Noto Nastaliq Urdu' || opt.value === 'Gulzar' ? 'py-1 text-sm' : ''}`}
+                    } ${isTallNastaliq ? 'py-1.5 text-lg leading-[2.1]' : 'text-base'}`}
                     style={{
                       fontFamily: `"${opt.value}", ${
                         isPersian ? '"Vazirmatn", sans-serif' : '"Inter", sans-serif'

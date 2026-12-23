@@ -5,10 +5,8 @@ import {
   Image as ImageIcon,
   Languages,
   Loader2,
-  Monitor,
+  Maximize2,
   Palette,
-  Smartphone,
-  Square,
 } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { PreviewCanvas } from './components/PreviewCanvas';
@@ -35,13 +33,12 @@ import type {
   VideoTailRepeatMode,
 } from './types/studio';
 import {
-  ASPECT_RATIOS,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_ORIGINAL_STYLE,
   DEFAULT_POSITIONS,
   DEFAULT_TRANSLATION_STYLE,
-  EXPORT_QUALITIES,
+  FULLSCREEN_OUTPUT,
   getMotionLevel,
 } from './types/studio';
 import {
@@ -50,6 +47,7 @@ import {
   DEMO_ORIGINAL_SRT,
   DEMO_TRANSLATION_SRT,
 } from './utils/demoAssets';
+import { isAnimatedWebpFile } from './utils/mediaFormats';
 import { parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
 import {
@@ -71,24 +69,18 @@ const INITIAL_EXPORT_PROGRESS: ExportProgress = {
   totalDuration: 0,
   clipStart: 0,
   clipEnd: 0,
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  quality: '1080p',
+  width: FULLSCREEN_OUTPUT.width,
+  height: FULLSCREEN_OUTPUT.height,
+  fps: FULLSCREEN_OUTPUT.fps,
+  quality: FULLSCREEN_OUTPUT.quality,
   elapsedMs: 0,
   remainingMs: null,
   mimeType: 'video/mp4',
   fileExtension: 'mp4',
   downloadUrl: null,
-  fileName: 'lyric-video.mp4',
+  fileName: 'lyric-video-fullscreen.mp4',
   fileSizeBytes: null,
   errorMessage: null,
-};
-
-const RATIO_ICONS: Record<AspectRatioKey, typeof Monitor> = {
-  '16:9': Monitor,
-  '9:16': Smartphone,
-  '1:1': Square,
 };
 
 export function App() {
@@ -101,7 +93,7 @@ export function App() {
   const videoEngine = useBackgroundVideo();
 
   const [activeTab, setActiveTab] = useState<StudioTab>('media');
-  const [aspectRatio, setAspectRatio] = useState<AspectRatioKey>('16:9');
+  const aspectRatio: AspectRatioKey = '16:9';
   const [backgroundMode, setBackgroundMode] = useState<BackgroundMediaType>('image');
   const [backgroundConfig, setBackgroundConfig] = useState<BackgroundConfig>(
     DEFAULT_BACKGROUND_CONFIG,
@@ -280,26 +272,6 @@ export function App() {
     };
   }, []);
 
-  const handleBackgroundUpload = useCallback(
-    (file: File) => {
-      videoEngine.pause();
-      setBackgroundMode('image');
-      const url = URL.createObjectURL(file);
-      loadImageFromSrc(url, { name: file.name, size: file.size, isDemo: false }, true);
-    },
-    [loadImageFromSrc, videoEngine.pause],
-  );
-
-  const handleBackgroundRemove = useCallback(() => {
-    if (bgObjectUrlRef.current) {
-      URL.revokeObjectURL(bgObjectUrlRef.current);
-      bgObjectUrlRef.current = null;
-    }
-    setBackgroundImage(null);
-    setBackgroundPreviewUrl(null);
-    setBackgroundInfo(null);
-  }, []);
-
   const handleAddVideoFile = useCallback(
     async (file: File) => {
       const added = await videoEngine.addVideoFile(file);
@@ -311,6 +283,32 @@ export function App() {
     },
     [videoEngine.addVideoFile],
   );
+
+  const handleBackgroundUpload = useCallback(
+    (file: File) => {
+      void (async () => {
+        if (await isAnimatedWebpFile(file)) {
+          await handleAddVideoFile(file);
+          return;
+        }
+        videoEngine.pause();
+        setBackgroundMode('image');
+        const url = URL.createObjectURL(file);
+        loadImageFromSrc(url, { name: file.name, size: file.size, isDemo: false }, true);
+      })();
+    },
+    [loadImageFromSrc, videoEngine.pause, handleAddVideoFile],
+  );
+
+  const handleBackgroundRemove = useCallback(() => {
+    if (bgObjectUrlRef.current) {
+      URL.revokeObjectURL(bgObjectUrlRef.current);
+      bgObjectUrlRef.current = null;
+    }
+    setBackgroundImage(null);
+    setBackgroundPreviewUrl(null);
+    setBackgroundInfo(null);
+  }, []);
 
   const handleAppendClipFromSource = useCallback(
     (sourceId: string) => {
@@ -625,10 +623,10 @@ export function App() {
       audioElement: audioEl,
       audioBlob: audioEngine.getAudioBlob(),
       ensureAudioGraphReady: audioEngine.ensureAudioGraphReady,
-      aspectRatio,
-      quality: exportSettings.quality,
-      fps: exportSettings.fps,
-      compression: exportSettings.compression,
+      aspectRatio: '16:9',
+      quality: FULLSCREEN_OUTPUT.quality,
+      fps: FULLSCREEN_OUTPUT.fps,
+      compression: FULLSCREEN_OUTPUT.compression,
       trimStart: startSec,
       trimEnd: endSec,
       backgroundImage: backgroundMode === 'image' ? backgroundImage : null,
@@ -636,7 +634,7 @@ export function App() {
       videoClips: hasActiveVideo ? videoClips : [],
       videoStartOffset,
       videoTailRepeat,
-      backgroundConfig,
+      backgroundConfig: { ...backgroundConfig, fit: 'cover' },
       originalCues: originalParsed.cues,
       translationCues: translationParsed.cues,
       originalStyle,
@@ -709,7 +707,7 @@ export function App() {
   const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
   const totalTextCount =
     originalParsed.cues.length + translationParsed.cues.length + textOverlays.length;
-  const exportBadgeLabel = `REC • ${EXPORT_QUALITIES[exportProgress.quality].label} • ${exportProgress.fps} FPS`;
+  const exportBadgeLabel = `REC • Full HD • ${FULLSCREEN_OUTPUT.fps} FPS`;
   const videoBadgeLabel = hasActiveVideo ? videoCoverage.summaryLabel : null;
 
   return (
@@ -746,41 +744,12 @@ export function App() {
           </div>
         </div>
 
-        <div
-          role="group"
-          aria-label="نسبت تصویر ویدیو"
-          className="flex items-center gap-1 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1"
-          dir="ltr"
-        >
-          {(Object.keys(ASPECT_RATIOS) as AspectRatioKey[]).map((key) => {
-            const cfg = ASPECT_RATIOS[key];
-            const Icon = RATIO_ICONS[key];
-            const active = aspectRatio === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                disabled={isExporting}
-                onClick={() => setAspectRatio(key)}
-                title={`${cfg.label} (${cfg.width}×${cfg.height} — ${cfg.platform})`}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-45 ${
-                  active
-                    ? 'bg-white text-zinc-950 shadow-sm'
-                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="font-latin-mono">{cfg.label}</span>
-                <span
-                  className={`hidden text-[10px] sm:inline ${
-                    active ? 'text-zinc-600' : 'text-zinc-500'
-                  }`}
-                >
-                  {cfg.platform}
-                </span>
-              </button>
-            );
-          })}
+        <div className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-200">
+          <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
+          <span className="font-medium">خروجی واحد تمام‌صفحه</span>
+          <span dir="ltr" className="font-latin-mono rounded-md bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-zinc-300">
+            1920×1080 • MP4
+          </span>
         </div>
 
         <button
@@ -931,6 +900,7 @@ export function App() {
                 onAddVideoFile={(file) => void handleAddVideoFile(file)}
                 onAppendClipFromSource={handleAppendClipFromSource}
                 onRemoveVideoSource={handleRemoveVideoSource}
+                onConvertGifToMp4={videoEngine.convertSourceToMp4}
                 onUpdateClip={handleUpdateClip}
                 onDuplicateClip={handleDuplicateClip}
                 onAutoFillVideo={handleAutoFillVideo}
@@ -982,7 +952,6 @@ export function App() {
             translationDirection={translationDirection}
             textOverlays={textOverlays}
             positions={positions}
-            getFrequencyData={audioEngine.getFrequencyData}
             onPositionChange={handlePositionChange}
             onSelectOverlay={setSelectedOverlayId}
             onResetPositions={handleResetPositions}
@@ -1043,7 +1012,6 @@ export function App() {
       <ExportModal
         isOpen={isExportModalOpen}
         progress={exportProgress}
-        aspectRatio={aspectRatio}
         motionLevel={getMotionLevel(backgroundConfig, hasActiveVideo)}
         videoSummaryLabel={videoBadgeLabel}
         audioDuration={audioEngine.duration}

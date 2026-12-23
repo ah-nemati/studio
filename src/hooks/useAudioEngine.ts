@@ -4,7 +4,6 @@ import type { MediaFileInfo } from '../types/studio';
 interface WebAudioNodes {
   context: AudioContext;
   source: MediaElementAudioSourceNode;
-  analyser: AnalyserNode;
   gain: GainNode;
   mediaStreamDestination: MediaStreamAudioDestinationNode;
 }
@@ -26,9 +25,7 @@ export interface AudioEngine {
   setVolume: (value: number) => void;
   toggleMute: () => void;
   getAudioBlob: () => Blob | null;
-  getFrequencyData: () => Uint8Array | null;
   ensureAudioGraphReady: () => Promise<{
-    analyser: AnalyserNode;
     mediaStreamDestination: MediaStreamAudioDestinationNode;
   }>;
 }
@@ -83,7 +80,6 @@ async function computeWaveformPeaks(blob: Blob, barCount = 220): Promise<number[
 export function useAudioEngine(): AudioEngine {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const nodesRef = useRef<WebAudioNodes | null>(null);
-  const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const audioBlobRef = useRef<Blob | null>(null);
   const pendingInitialSeekRef = useRef<number | null>(null);
@@ -112,28 +108,20 @@ export function useAudioEngine(): AudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const context = new AudioCtx();
       const source = context.createMediaElementSource(audioEl);
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.8;
-
       const gain = context.createGain();
       gain.gain.value = isMuted ? 0 : volume;
-
       const mediaStreamDestination = context.createMediaStreamDestination();
 
-      source.connect(analyser);
-      analyser.connect(gain);
+      source.connect(gain);
       gain.connect(context.destination);
-      analyser.connect(mediaStreamDestination);
+      source.connect(mediaStreamDestination);
 
       nodesRef.current = {
         context,
         source,
-        analyser,
         gain,
         mediaStreamDestination,
       };
-      freqBufferRef.current = new Uint8Array(analyser.frequencyBinCount);
     }
 
     if (nodesRef.current.context.state === 'suspended') {
@@ -141,7 +129,6 @@ export function useAudioEngine(): AudioEngine {
     }
 
     return {
-      analyser: nodesRef.current.analyser,
       mediaStreamDestination: nodesRef.current.mediaStreamDestination,
     };
   }, [isMuted, volume]);
@@ -315,14 +302,6 @@ export function useAudioEngine(): AudioEngine {
 
   const getAudioBlob = useCallback((): Blob | null => audioBlobRef.current, []);
 
-  const getFrequencyData = useCallback((): Uint8Array | null => {
-    const nodes = nodesRef.current;
-    const buffer = freqBufferRef.current;
-    if (!nodes || !buffer) return null;
-    nodes.analyser.getByteFrequencyData(buffer);
-    return buffer;
-  }, []);
-
   return {
     audioRef,
     audioInfo,
@@ -340,7 +319,6 @@ export function useAudioEngine(): AudioEngine {
     setVolume,
     toggleMute,
     getAudioBlob,
-    getFrequencyData,
     ensureAudioGraphReady,
   };
 }

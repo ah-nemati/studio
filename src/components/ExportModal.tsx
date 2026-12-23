@@ -5,26 +5,20 @@ import {
   Clock,
   Download,
   Film,
-  Instagram,
   Loader2,
+  Maximize2,
   Scissors,
   Sliders,
   X,
-  Youtube,
 } from 'lucide-react';
 import type {
-  AspectRatioKey,
-  ExportCompressionMode,
-  ExportFps,
   ExportProgress,
-  ExportQualityKey,
   ExportSettings,
   MotionLevel,
   TrimRange,
 } from '../types/studio';
 import {
-  EXPORT_QUALITIES,
-  getExportDimensions,
+  FULLSCREEN_OUTPUT,
   getTargetAudioBitrate,
   getTargetVideoBitrate,
 } from '../types/studio';
@@ -33,7 +27,6 @@ import { formatDurationMs, formatTimeDisplay } from '../utils/subtitleParser';
 interface ExportModalProps {
   isOpen: boolean;
   progress: ExportProgress;
-  aspectRatio: AspectRatioKey;
   motionLevel: MotionLevel;
   videoSummaryLabel?: string | null;
   audioDuration: number;
@@ -53,32 +46,25 @@ function formatBytes(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function estimateSizeMb(
-  quality: ExportQualityKey,
-  fps: ExportFps,
-  compression: ExportCompressionMode,
-  motionLevel: MotionLevel,
-  durationSec: number,
-): string {
+function estimateFullscreenSizeMb(motionLevel: MotionLevel, durationSec: number): string {
   if (durationSec <= 0) return '0 MB';
-  const videoBps = getTargetVideoBitrate(quality, fps, compression, motionLevel);
-  const audioBps = getTargetAudioBitrate(quality, compression);
+  const videoBps = getTargetVideoBitrate(
+    FULLSCREEN_OUTPUT.quality,
+    FULLSCREEN_OUTPUT.fps,
+    FULLSCREEN_OUTPUT.compression,
+    motionLevel,
+  );
+  const audioBps = getTargetAudioBitrate(
+    FULLSCREEN_OUTPUT.quality,
+    FULLSCREEN_OUTPUT.compression,
+  );
   const bytes = ((videoBps + audioBps) / 8) * durationSec;
   return `~${Math.max(0.2, bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const QUALITY_ORDER: ExportQualityKey[] = ['480p', '720p', '1080p', '1440p'];
-
-const COMPRESSION_OPTIONS: { key: ExportCompressionMode; label: string }[] = [
-  { key: 'compact', label: 'فشرده' },
-  { key: 'balanced', label: 'متعادل' },
-  { key: 'high', label: 'حداکثر' },
-];
-
 export function ExportModal({
   isOpen,
   progress,
-  aspectRatio,
   motionLevel,
   videoSummaryLabel,
   audioDuration,
@@ -106,12 +92,6 @@ export function ExportModal({
     ? Math.max(activeStart + 0.5, Math.min(safeDur, trimRange.end || safeDur))
     : safeDur;
   const activeClipDuration = Math.max(0, activeEnd - activeStart);
-
-  const selectedDims = getExportDimensions(aspectRatio, settings.quality);
-  const targetMbps = (
-    getTargetVideoBitrate(settings.quality, settings.fps, settings.compression, motionLevel) /
-    1_000_000
-  ).toFixed(1);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -153,11 +133,6 @@ export function ExportModal({
     }
   };
 
-  const isInstagramPreset =
-    settings.quality === '1080p' && settings.fps === 30 && settings.compression === 'compact';
-  const isYoutubePreset =
-    settings.quality === '1080p' && settings.fps === 30 && settings.compression === 'balanced';
-
   return (
     <dialog
       ref={dialogRef}
@@ -189,18 +164,18 @@ export function ExportModal({
             <div>
               <h1 id={titleId} className="text-base font-semibold text-zinc-100">
                 {isConfigure
-                  ? 'تنظیمات خروجی ویدیو'
+                  ? 'خروجی ویدیو تمام‌صفحه'
                   : progress.status === 'completed'
-                    ? 'ویدیو آماده شد!'
+                    ? 'ویدیو MP4 آماده شد!'
                     : progress.status === 'error'
                       ? 'خطا در ساخت ویدیو'
                       : progress.status === 'finalizing'
-                        ? 'در حال نهایی‌سازی فایل…'
-                        : 'در حال ساخت ویدیو…'}
+                        ? 'در حال نهایی‌سازی فایل MP4…'
+                        : 'در حال ساخت ویدیو تمام‌صفحه…'}
               </h1>
               <p dir="ltr" className="font-latin-mono text-right text-xs text-zinc-400">
                 {isConfigure
-                  ? `${selectedDims.width}×${selectedDims.height} • ${settings.fps} FPS • ${targetMbps} Mbps`
+                  ? `${FULLSCREEN_OUTPUT.width}×${FULLSCREEN_OUTPUT.height} • ${FULLSCREEN_OUTPUT.fps} FPS • MP4`
                   : `${progress.width}×${progress.height} • ${progress.fps} FPS • ${codecLabel}`}
               </p>
             </div>
@@ -222,129 +197,32 @@ export function ExportModal({
         <div className="space-y-4 p-5">
           {isConfigure ? (
             <>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSettingsChange({ quality: '1080p', fps: 30, compression: 'compact' })
-                  }
-                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-right transition ${
-                    isInstagramPreset
-                      ? 'border-pink-400/60 bg-pink-500/15 text-white'
-                      : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20'
-                  }`}
-                >
-                  <Instagram className="h-4 w-4 shrink-0 text-pink-400" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">بهینه برای اینستاگرام</div>
-                    <div className="text-[10px] text-zinc-400">1080p • کم‌حجم MP4</div>
+              {/* Single Unified Full-Screen MP4 Output Card */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-400/35 bg-sky-500/[0.07] p-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-300">
+                    <Maximize2 className="h-5 w-5" />
                   </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSettingsChange({ quality: '1080p', fps: 30, compression: 'balanced' })
-                  }
-                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-right transition ${
-                    isYoutubePreset
-                      ? 'border-sky-400/60 bg-sky-500/15 text-white'
-                      : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20'
-                  }`}
-                >
-                  <Youtube className="h-4 w-4 shrink-0 text-rose-400" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">بهینه برای یوتیوب</div>
-                    <div className="text-[10px] text-zinc-400">1080p • کیفیت متعادل</div>
-                  </div>
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-zinc-200">وضوح (کیفیت)</span>
-                  <span className="text-[11px] font-semibold text-sky-400">
-                    حجم تقریبی:{' '}
-                    <span className="font-latin-mono">
-                      {estimateSizeMb(
-                        settings.quality,
-                        settings.fps,
-                        settings.compression,
-                        motionLevel,
-                        activeClipDuration,
-                      )}
-                    </span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2" dir="ltr">
-                  {QUALITY_ORDER.map((qKey) => {
-                    const q = EXPORT_QUALITIES[qKey];
-                    const d = getExportDimensions(aspectRatio, qKey);
-                    const active = settings.quality === qKey;
-                    return (
-                      <button
-                        key={qKey}
-                        type="button"
-                        onClick={() => onSettingsChange({ quality: qKey })}
-                        className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
-                          active
-                            ? 'border-sky-400/70 bg-sky-500/15 text-white'
-                            : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20 hover:bg-white/[0.05]'
-                        }`}
-                      >
-                        <span className="text-sm font-bold">{q.label}</span>
-                        <span className="font-latin-mono mt-0.5 text-[10px] text-zinc-400">
-                          {d.width}×{d.height}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-                  <div className="text-[11px] font-semibold text-zinc-300">حجم و فشرده‌سازی</div>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/40 p-1">
-                    {COMPRESSION_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => onSettingsChange({ compression: opt.key })}
-                        className={`rounded-md py-1 text-[11px] font-semibold transition ${
-                          settings.compression === opt.key
-                            ? 'bg-sky-500 text-zinc-950'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      خروجی واحد تمام‌صفحه (Full HD MP4)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-zinc-300">
+                      تمام‌کادر بدون حاشیه مشکی • سازگار با تمام دستگاه‌ها
+                    </div>
                   </div>
                 </div>
-
-                <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-                  <div className="text-[11px] font-semibold text-zinc-300">نرخ فریم (FPS)</div>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/40 p-1" dir="ltr">
-                    {([24, 30, 60] as ExportFps[]).map((fpsOpt) => (
-                      <button
-                        key={fpsOpt}
-                        type="button"
-                        onClick={() => onSettingsChange({ fps: fpsOpt })}
-                        className={`font-latin-mono rounded-md py-1 text-[11px] font-semibold transition ${
-                          settings.fps === fpsOpt
-                            ? 'bg-sky-500 text-zinc-950'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {fpsOpt}
-                      </button>
-                    ))}
+                <div className="shrink-0 text-left" dir="ltr">
+                  <div className="font-latin-mono text-xs font-bold text-sky-300">
+                    {FULLSCREEN_OUTPUT.width}×{FULLSCREEN_OUTPUT.height}
+                  </div>
+                  <div className="font-latin-mono text-[10px] text-zinc-400">
+                    {estimateFullscreenSizeMb(motionLevel, activeClipDuration)}
                   </div>
                 </div>
               </div>
 
+              {/* Export Range (Full Song vs Selected Cut) */}
               <div className="space-y-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
@@ -384,7 +262,7 @@ export function ExportModal({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-zinc-400">از</span>
-                          <span className="font-latin-mono text-amber-300">
+                          <span dir="ltr" className="font-latin-mono text-amber-300">
                             {formatTimeDisplay(activeStart, true)}
                           </span>
                         </div>
@@ -422,7 +300,7 @@ export function ExportModal({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-zinc-400">تا</span>
-                          <span className="font-latin-mono text-amber-300">
+                          <span dir="ltr" className="font-latin-mono text-amber-300">
                             {formatTimeDisplay(activeEnd, true)}
                           </span>
                         </div>
@@ -462,15 +340,15 @@ export function ExportModal({
                       <span dir="ltr" className="font-latin-mono">
                         {formatTimeDisplay(activeStart, true)} → {formatTimeDisplay(activeEnd, true)}
                       </span>
-                      <span className="font-latin-mono font-semibold">
+                      <span dir="ltr" className="font-latin-mono font-semibold">
                         {activeClipDuration.toFixed(1)}s
                       </span>
                     </div>
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-400">
-                    کل آهنگ (<span className="font-latin-mono text-zinc-200">00:00</span> تا{' '}
-                    <span className="font-latin-mono text-zinc-200">{formatTimeDisplay(safeDur)}</span>).
+                    کل آهنگ (<span dir="ltr" className="font-latin-mono text-zinc-200">00:00</span> تا{' '}
+                    <span dir="ltr" className="font-latin-mono text-zinc-200">{formatTimeDisplay(safeDur)}</span>).
                     {videoSummaryLabel && (
                       <>
                         {' '}
@@ -492,14 +370,14 @@ export function ExportModal({
                   <span className="flex items-center gap-2 font-medium text-zinc-300">
                     {isActiveRender && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
                     {progress.status === 'preparing'
-                      ? 'در حال آماده‌سازی صدا، ویدیو و فونت‌ها…'
+                      ? 'در حال آماده‌سازی صدا، ویدیو/GIF و فونت‌ها…'
                       : progress.status === 'finalizing'
                         ? 'در حال بسته‌بندی فایل MP4…'
                         : progress.status === 'completed'
                           ? 'دانلود فایل به‌صورت خودکار آغاز شد'
                           : `رندر ثانیه ${formatTimeDisplay(progress.currentTime, true)} از ${formatTimeDisplay(progress.clipEnd, true)}`}
                   </span>
-                  <span className="font-latin-mono text-sm font-semibold tabular-nums text-sky-400">
+                  <span dir="ltr" className="font-latin-mono text-sm font-semibold tabular-nums text-sky-400">
                     {progress.percent}%
                   </span>
                 </div>
@@ -522,7 +400,7 @@ export function ExportModal({
                     <Clock className="h-3 w-3" />
                     زمان گذشته
                   </div>
-                  <div className="font-latin-mono mt-1 text-sm font-semibold tabular-nums text-zinc-200">
+                  <div dir="ltr" className="font-latin-mono mt-1 text-right text-sm font-semibold tabular-nums text-zinc-200">
                     {formatDurationMs(progress.elapsedMs)}
                   </div>
                 </div>
@@ -532,7 +410,7 @@ export function ExportModal({
                     <Clock className="h-3 w-3" />
                     باقیمانده
                   </div>
-                  <div className="font-latin-mono mt-1 text-sm font-semibold tabular-nums text-zinc-200">
+                  <div dir="ltr" className="font-latin-mono mt-1 text-right text-sm font-semibold tabular-nums text-zinc-200">
                     {progress.status === 'completed' ? '00:00' : formatDurationMs(progress.remainingMs)}
                   </div>
                 </div>
@@ -540,11 +418,11 @@ export function ExportModal({
 
               <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-2.5 text-xs text-zinc-400">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-latin-mono truncate text-zinc-200" title={progress.fileName}>
+                  <span dir="ltr" className="font-latin-mono truncate text-zinc-200" title={progress.fileName}>
                     {progress.fileName}
                   </span>
                   {progress.fileSizeBytes !== null && (
-                    <span className="font-latin-mono shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200">
+                    <span dir="ltr" className="font-latin-mono shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200">
                       {formatBytes(progress.fileSizeBytes)}
                     </span>
                   )}
@@ -572,7 +450,7 @@ export function ExportModal({
                 className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400"
               >
                 <Download className="h-3.5 w-3.5" />
-                شروع خروجی ({EXPORT_QUALITIES[settings.quality].label})
+                شروع خروجی تمام‌صفحه (MP4)
               </button>
             </>
           ) : isActiveRender ? (
@@ -592,7 +470,7 @@ export function ExportModal({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.08]"
               >
                 <Sliders className="h-3.5 w-3.5" />
-                تغییر کیفیت / بازه
+                تغییر بازه
               </button>
 
               {progress.status === 'completed' && progress.downloadUrl && (

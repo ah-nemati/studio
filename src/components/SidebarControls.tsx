@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -6,8 +6,10 @@ import {
   AudioWaveform,
   ChevronLeft,
   Copy,
+  Download,
   Film,
   Image as ImageIcon,
+  Loader2,
   Music,
   Palette,
   PauseCircle,
@@ -23,7 +25,6 @@ import type {
   BackgroundMediaType,
   FontWeightOption,
   MediaFileInfo,
-  MediaFitMode,
   TextOverlay,
   TrackStyle,
   VideoClipSegment,
@@ -37,6 +38,11 @@ import {
   getSafeFontWeight,
   getWeightLabelFa,
 } from '../types/studio';
+import {
+  ALL_MEDIA_ACCEPT,
+  isVideoOrAnimatedSync,
+  VIDEO_AND_ANIMATED_ACCEPT,
+} from '../utils/mediaFormats';
 import { formatTimeDisplay } from '../utils/subtitleParser';
 import {
   getMaxCrossfadeBetween,
@@ -70,6 +76,7 @@ interface SidebarControlsProps {
   onAddVideoFile: (file: File) => void;
   onAppendClipFromSource: (sourceId: string) => void;
   onRemoveVideoSource: (sourceId: string) => void;
+  onConvertGifToMp4: (sourceId: string, onProgress?: (percent: number) => void) => Promise<void>;
   onUpdateClip: (clipId: string, patch: Partial<VideoClipSegment>) => void;
   onDuplicateClip: (clipId: string, reversed?: boolean) => void;
   onAutoFillVideo: (boomerang: boolean) => void;
@@ -105,62 +112,170 @@ interface StylePreset {
 
 const STYLE_PRESETS: StylePreset[] = [
   {
-    id: 'cinema',
-    label: 'سینمایی',
-    previewFa: 'کلاسیک',
-    fontHint: 'Playfair + Vazirmatn',
-    original: DEFAULT_ORIGINAL_STYLE,
-    translation: DEFAULT_TRANSLATION_STYLE,
-  },
-  {
-    id: 'nastaliq',
-    label: 'نستعلیق شاعرانه',
-    previewFa: 'گلزار',
-    fontHint: 'Cormorant + Gulzar',
+    id: 'iran-nastaliq',
+    label: 'ایران نستعلیق',
+    previewFa: 'نستعلیق',
+    fontHint: 'Cormorant + IranNastaliq',
     original: {
       fontFamily: 'Cormorant Garamond',
-      fontSize: 58,
+      fontSize: 40,
       fontWeight: 600,
       italic: true,
-      letterSpacing: 0.5,
+      letterSpacing: 0.4,
       lineHeightScale: 1,
       textColor: '#f8fafc',
       textShadow: true,
-      textGlow: 18,
+      textGlow: 16,
       boxOpacity: 0,
-      paddingX: 28,
-      paddingY: 12,
-      borderRadius: 16,
+      paddingX: 24,
+      paddingY: 10,
+      borderRadius: 12,
     },
     translation: {
-      fontFamily: 'Gulzar',
-      fontSize: 56,
+      fontFamily: 'IranNastaliq',
+      fontSize: 48,
       fontWeight: 400,
       italic: false,
       letterSpacing: 0,
       lineHeightScale: 1.05,
       textColor: '#fef08a',
       textShadow: true,
-      textGlow: 22,
+      textGlow: 20,
       boxOpacity: 0,
-      paddingX: 30,
-      paddingY: 14,
-      borderRadius: 16,
+      paddingX: 26,
+      paddingY: 12,
+      borderRadius: 12,
+    },
+  },
+  {
+    id: 'cinema',
+    label: 'سینمایی',
+    previewFa: 'وزیرمتن',
+    fontHint: 'Playfair + Vazirmatn',
+    original: DEFAULT_ORIGINAL_STYLE,
+    translation: DEFAULT_TRANSLATION_STYLE,
+  },
+  {
+    id: 'sahel-insta',
+    label: 'اینستاگرامی',
+    previewFa: 'ساحل',
+    fontHint: 'Poppins + Sahel',
+    original: {
+      fontFamily: 'Poppins',
+      fontSize: 40,
+      fontWeight: 600,
+      italic: false,
+      letterSpacing: 0.2,
+      lineHeightScale: 1,
+      textColor: '#ffffff',
+      textShadow: true,
+      textGlow: 8,
+      boxOpacity: 0,
+      paddingX: 24,
+      paddingY: 8,
+      borderRadius: 10,
+    },
+    translation: {
+      fontFamily: 'Sahel',
+      fontSize: 40,
+      fontWeight: 700,
+      italic: false,
+      letterSpacing: 0,
+      lineHeightScale: 1,
+      textColor: '#fde68a',
+      textShadow: true,
+      textGlow: 10,
+      boxOpacity: 0,
+      paddingX: 24,
+      paddingY: 8,
+      borderRadius: 10,
+    },
+  },
+  {
+    id: 'nastaliq',
+    label: 'گلزار شاعرانه',
+    previewFa: 'گلزار',
+    fontHint: 'Great Vibes + Gulzar',
+    original: {
+      fontFamily: 'Great Vibes',
+      fontSize: 46,
+      fontWeight: 400,
+      italic: false,
+      letterSpacing: 0,
+      lineHeightScale: 1,
+      textColor: '#f8fafc',
+      textShadow: true,
+      textGlow: 16,
+      boxOpacity: 0,
+      paddingX: 24,
+      paddingY: 10,
+      borderRadius: 12,
+    },
+    translation: {
+      fontFamily: 'Gulzar',
+      fontSize: 44,
+      fontWeight: 400,
+      italic: false,
+      letterSpacing: 0,
+      lineHeightScale: 1.05,
+      textColor: '#fef08a',
+      textShadow: true,
+      textGlow: 18,
+      boxOpacity: 0,
+      paddingX: 24,
+      paddingY: 12,
+      borderRadius: 12,
     },
   },
   {
     id: 'reels',
-    label: 'ریلز پرانرژی',
+    label: 'پرانرژی پوستری',
     previewFa: 'لاله‌زار',
-    fontHint: 'Oswald + Lalezar',
+    fontHint: 'Bebas + Lalezar',
     original: {
-      fontFamily: 'Oswald',
-      fontSize: 60,
-      fontWeight: 700,
+      fontFamily: 'Bebas Neue',
+      fontSize: 46,
+      fontWeight: 400,
       italic: false,
-      letterSpacing: 1.2,
+      letterSpacing: 1.4,
       lineHeightScale: 1,
       textColor: '#ffffff',
+      textShadow: true,
+      textGlow: 10,
+      boxOpacity: 0,
+      paddingX: 22,
+      paddingY: 8,
+      borderRadius: 10,
+    },
+    translation: {
+      fontFamily: 'Lalezar',
+      fontSize: 42,
+      fontWeight: 400,
+      italic: false,
+      letterSpacing: 0,
+      lineHeightScale: 1,
+      textColor: '#38bdf8',
+      textShadow: true,
+      textGlow: 12,
+      boxOpacity: 0,
+      paddingX: 22,
+      paddingY: 8,
+      borderRadius: 10,
+    },
+  },
+  {
+    id: 'ruqaa',
+    label: 'رُقعه و ادبی',
+    previewFa: 'رُقعه هنری',
+    fontHint: 'DM Serif + Aref Ruqaa',
+    original: {
+      fontFamily: 'DM Serif Display',
+      fontSize: 40,
+      fontWeight: 400,
+      italic: true,
+      letterSpacing: 0.4,
+      lineHeightScale: 1,
+      textColor: '#f8fafc',
       textShadow: true,
       textGlow: 10,
       boxOpacity: 0,
@@ -169,95 +284,19 @@ const STYLE_PRESETS: StylePreset[] = [
       borderRadius: 12,
     },
     translation: {
-      fontFamily: 'Lalezar',
-      fontSize: 56,
-      fontWeight: 400,
-      italic: false,
-      letterSpacing: 0,
-      lineHeightScale: 1,
-      textColor: '#38bdf8',
-      textShadow: true,
-      textGlow: 15,
-      boxOpacity: 0,
-      paddingX: 24,
-      paddingY: 10,
-      borderRadius: 12,
-    },
-  },
-  {
-    id: 'editorial',
-    label: 'ادبی و لوکس',
-    previewFa: 'پرستو',
-    fontHint: 'Cinzel + Parastoo',
-    original: {
-      fontFamily: 'Cinzel',
-      fontSize: 50,
-      fontWeight: 600,
-      italic: false,
-      letterSpacing: 2,
-      lineHeightScale: 1,
-      textColor: '#f8fafc',
-      textShadow: true,
-      textGlow: 0,
-      boxColor: '#0f172a',
-      boxOpacity: 72,
-      paddingX: 40,
-      paddingY: 16,
-      borderRadius: 20,
-    },
-    translation: {
-      fontFamily: 'Parastoo',
-      fontSize: 50,
-      fontWeight: 600,
+      fontFamily: 'Aref Ruqaa',
+      fontSize: 44,
+      fontWeight: 700,
       italic: false,
       letterSpacing: 0,
       lineHeightScale: 1,
       textColor: '#7dd3fc',
       textShadow: true,
-      textGlow: 0,
-      boxColor: '#0f172a',
-      boxOpacity: 72,
-      paddingX: 40,
-      paddingY: 16,
-      borderRadius: 20,
-    },
-  },
-  {
-    id: 'modern',
-    label: 'مدرن گرد',
-    previewFa: 'بالو',
-    fontHint: 'Dancing + Baloo',
-    original: {
-      fontFamily: 'Dancing Script',
-      fontSize: 60,
-      fontWeight: 700,
-      italic: false,
-      letterSpacing: 0,
-      lineHeightScale: 1,
-      textColor: '#f8fafc',
-      textShadow: true,
-      textGlow: 20,
-      boxColor: '#1e1b4b',
-      boxOpacity: 50,
-      paddingX: 34,
-      paddingY: 14,
-      borderRadius: 24,
-    },
-    translation: {
-      fontFamily: 'Baloo Bhaijaan 2',
-      fontSize: 48,
-      fontWeight: 700,
-      italic: false,
-      letterSpacing: 0,
-      lineHeightScale: 1,
-      textColor: '#fde68a',
-      textShadow: true,
-      textGlow: 0,
-      boxColor: '#1e1b4b',
-      boxOpacity: 56,
-      paddingX: 34,
-      paddingY: 14,
-      borderRadius: 24,
+      textGlow: 12,
+      boxOpacity: 0,
+      paddingX: 24,
+      paddingY: 10,
+      borderRadius: 12,
     },
   },
 ];
@@ -557,11 +596,6 @@ const TAIL_REPEAT_OPTIONS: {
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.5, 2];
 
-function isVideoFile(file: File): boolean {
-  if (file.type.startsWith('video/')) return true;
-  return /\.(mp4|webm|mov|m4v|mkv|ogv)$/i.test(file.name);
-}
-
 export function SidebarControls({
   section,
   backgroundMode,
@@ -583,6 +617,7 @@ export function SidebarControls({
   onAddVideoFile,
   onAppendClipFromSource,
   onRemoveVideoSource,
+  onConvertGifToMp4,
   onUpdateClip,
   onDuplicateClip,
   onAutoFillVideo,
@@ -607,6 +642,7 @@ export function SidebarControls({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const [convertingMap, setConvertingMap] = useState<Record<string, number>>({});
 
   if (section === 'media') {
     const selectedItem =
@@ -624,10 +660,26 @@ export function SidebarControls({
     const maxStartOffset = Math.max(0, audioDuration - 0.5);
 
     const handleBackgroundFilePicked = (file: File) => {
-      if (isVideoFile(file)) {
+      if (isVideoOrAnimatedSync(file)) {
         onAddVideoFile(file);
       } else {
         onBackgroundUpload(file);
+      }
+    };
+
+    const handleConvertClick = async (sourceId: string) => {
+      if (convertingMap[sourceId] !== undefined) return;
+      setConvertingMap((prev) => ({ ...prev, [sourceId]: 1 }));
+      try {
+        await onConvertGifToMp4(sourceId, (pct) => {
+          setConvertingMap((prev) => ({ ...prev, [sourceId]: pct }));
+        });
+      } finally {
+        setConvertingMap((prev) => {
+          const next = { ...prev };
+          delete next[sourceId];
+          return next;
+        });
       }
     };
 
@@ -754,7 +806,7 @@ export function SidebarControls({
           <input
             ref={imageInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.m4v"
+            accept={ALL_MEDIA_ACCEPT}
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -766,11 +818,11 @@ export function SidebarControls({
           <input
             ref={videoInputRef}
             type="file"
-            accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v,image/jpeg,image/png,image/webp"
+            accept={VIDEO_AND_ANIMATED_ACCEPT}
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) handleBackgroundFilePicked(file);
+              if (file) onAddVideoFile(file);
               e.target.value = '';
             }}
           />
@@ -784,7 +836,9 @@ export function SidebarControls({
                 className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-sky-400/35 bg-sky-500/[0.05] px-3 py-3 text-xs font-semibold text-sky-200 transition hover:border-sky-400/70 hover:bg-sky-500/[0.1] disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" />
-                {videoSources.length > 0 ? 'افزودن ویدیو جدید به پروژه' : 'انتخاب ویدیو (MP4 / WebM / MOV)'}
+                {videoSources.length > 0
+                  ? 'افزودن ویدیو یا GIF جدید'
+                  : 'انتخاب ویدیو یا GIF (MP4, WebM, MOV, MKV, GIF...)'}
               </button>
 
               {videoError && (
@@ -794,57 +848,99 @@ export function SidebarControls({
                 </div>
               )}
 
-              {/* Video Sources Library */}
+              {/* Video & GIF Sources Library */}
               {videoSources.length > 0 && (
                 <div className="space-y-1.5">
                   <span className="block text-[11px] text-zinc-400">
-                    ویدیوهای بارگذاری‌شده ({videoSources.length}):
+                    فایل‌های ویدیو و GIF بارگذاری‌شده ({videoSources.length}):
                   </span>
                   <div className="space-y-1.5">
-                    {videoSources.map((src) => (
-                      <div
-                        key={src.id}
-                        className="flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2"
-                      >
-                        <video
-                          src={src.url}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          className="h-9 w-12 shrink-0 rounded-lg border border-white/10 bg-black object-cover"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[11px] font-medium text-zinc-200">
-                            {src.info.name}
+                    {videoSources.map((src) => {
+                      const isGif = src.mediaKind === 'gif';
+                      const convPct = convertingMap[src.id];
+                      return (
+                        <div
+                          key={src.id}
+                          className="flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2"
+                        >
+                          {isGif ? (
+                            <img
+                              src={src.url}
+                              alt={src.info.name}
+                              className="h-9 w-12 shrink-0 rounded-lg border border-purple-400/30 bg-black object-cover"
+                            />
+                          ) : (
+                            <video
+                              src={src.url}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className="h-9 w-12 shrink-0 rounded-lg border border-white/10 bg-black object-cover"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              {isGif && (
+                                <span className="shrink-0 rounded bg-purple-500/25 px-1 py-0.5 font-mono text-[9px] font-bold text-purple-200">
+                                  GIF
+                                </span>
+                              )}
+                              <span className="truncate text-[11px] font-medium text-zinc-200">
+                                {src.info.name}
+                              </span>
+                            </div>
+                            <div dir="ltr" className="font-latin-mono text-left text-[10px] text-zinc-500">
+                              {formatTimeDisplay(src.duration, true)}
+                              {src.info.width && src.info.height
+                                ? ` • ${src.info.width}×${src.info.height}`
+                                : ''}
+                            </div>
                           </div>
-                          <div dir="ltr" className="font-latin-mono text-left text-[10px] text-zinc-500">
-                            {formatTimeDisplay(src.duration, true)}
-                            {src.info.width && src.info.height
-                              ? ` • ${src.info.width}×${src.info.height}`
-                              : ''}
-                          </div>
+
+                          {isGif && (
+                            <button
+                              type="button"
+                              disabled={disabled || convPct !== undefined}
+                              onClick={() => void handleConvertClick(src.id)}
+                              title="تبدیل مستقیم این GIF به فایل MP4 تمام‌صفحه"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-purple-500/20 px-2 py-1 text-[10px] font-semibold text-purple-200 hover:bg-purple-500/30 disabled:opacity-50"
+                            >
+                              {convPct !== undefined ? (
+                                <>
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                  {convPct}%
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="h-3 w-3" />
+                                  MP4
+                                </>
+                              )}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onAppendClipFromSource(src.id)}
+                            title="افزودن یک کپی جدید از این فایل به انتهای تایم‌لاین"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/25"
+                          >
+                            <Plus className="h-3 w-3" />
+                            کپی
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onRemoveVideoSource(src.id)}
+                            title="حذف فایل"
+                            className="rounded-lg p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => onAppendClipFromSource(src.id)}
-                          title="افزودن یک کپی جدید از این ویدیو به انتهای تایم‌لاین"
-                          className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/25"
-                        >
-                          <Plus className="h-3 w-3" />
-                          کپی
-                        </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => onRemoveVideoSource(src.id)}
-                          title="حذف فایل ویدیو"
-                          className="rounded-lg p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1121,7 +1217,9 @@ export function SidebarControls({
                     {backgroundInfo ? backgroundInfo.name : 'انتخاب عکس یا ویدیو'}
                   </div>
                   <div className="mt-0.5 text-[11px] text-zinc-400">
-                    {backgroundInfo?.isDemo ? 'تصویر دمو (برای تغییر کلیک کنید)' : 'JPG, PNG, WebP یا MP4/WebM'}
+                    {backgroundInfo?.isDemo
+                      ? 'تصویر دمو (برای تغییر کلیک کنید)'
+                      : 'JPG, PNG, WebP, GIF یا فرمت‌های ویدیویی'}
                   </div>
                 </div>
               </button>
@@ -1140,30 +1238,13 @@ export function SidebarControls({
           )}
         </section>
 
-        {/* Visual Adjustments */}
+        {/* Visual Adjustments (always full-screen edge-to-edge) */}
         <section className="space-y-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4">
-          <h3 className="text-xs font-semibold text-zinc-200">تنظیمات تصویر و افکت</h3>
-
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/40 p-1">
-            {([
-              { key: 'cover', label: 'پر کردن کادر' },
-              { key: 'contain', label: 'کامل + پس‌زمینه مات' },
-            ] as { key: MediaFitMode; label: string }[]).map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                disabled={disabled}
-                aria-pressed={backgroundConfig.fit === opt.key}
-                onClick={() => onBackgroundConfigChange({ fit: opt.key })}
-                className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
-                  backgroundConfig.fit === opt.key
-                    ? 'bg-white/15 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-zinc-200">تنظیمات تصویر و افکت</h3>
+            <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+              تمام‌صفحه
+            </span>
           </div>
 
           <SliderRow
@@ -1185,21 +1266,6 @@ export function SidebarControls({
             disabled={disabled}
             onChange={(blur) => onBackgroundConfigChange({ blur })}
           />
-
-          <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
-            <ToggleRow
-              label="زوم آرام سینمایی (Ken Burns)"
-              checked={backgroundConfig.kenBurns}
-              disabled={disabled}
-              onChange={(kenBurns) => onBackgroundConfigChange({ kenBurns })}
-            />
-            <ToggleRow
-              label="نمایش اکولایزر / ویژوالایزر صدا"
-              checked={backgroundConfig.showVisualizer}
-              disabled={disabled}
-              onChange={(showVisualizer) => onBackgroundConfigChange({ showVisualizer })}
-            />
-          </div>
         </section>
 
         {onNextStep && (

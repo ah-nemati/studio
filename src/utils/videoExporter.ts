@@ -22,7 +22,7 @@ import {
   getTargetAudioBitrate,
   getTargetVideoBitrate,
 } from '../types/studio';
-import { OfflineSpectrumAnalyzer } from './audioFft';
+import { sampleAnimatedFrame, type AnimatedFrameTrack } from './animatedMedia';
 import { renderStudioFrame, type BackgroundVideoFrame } from './canvasRenderer';
 import { ensureFontsLoadedForStyles } from './fontLoader';
 import {
@@ -39,7 +39,6 @@ export interface VideoExportOptions {
   audioElement: HTMLAudioElement;
   audioBlob: Blob | null;
   ensureAudioGraphReady: () => Promise<{
-    analyser: AnalyserNode;
     mediaStreamDestination: MediaStreamAudioDestinationNode;
   }>;
   aspectRatio: AspectRatioKey;
@@ -107,7 +106,7 @@ function formatFilenameTimestamp(sec: number): string {
 
 function buildExportFileName(
   audioFileName: string,
-  aspectRatio: AspectRatioKey,
+  _aspectRatio: AspectRatioKey,
   quality: ExportQualityKey,
   ext: 'mp4' | 'webm',
   isTrimmed: boolean,
@@ -119,11 +118,10 @@ function buildExportFileName(
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 42);
-  const ratioTag = aspectRatio.replace(':', 'x');
   const cutTag = isTrimmed
     ? `-cut-${formatFilenameTimestamp(clipStart)}-${formatFilenameTimestamp(clipEnd)}`
     : '';
-  return `${base || 'lyric-video'}-${ratioTag}-${quality}${cutTag}.${ext}`;
+  return `${base || 'lyric-video'}-fullscreen-${quality}${cutTag}.${ext}`;
 }
 
 function triggerFileDownload(url: string, fileName: string): void {
@@ -214,6 +212,7 @@ class ExportSequenceVideoSampler {
   private readonly fps: ExportFps;
 
   private readonly decks = new Map<string, SourceDeckPool>();
+  private readonly animatedTracks = new Map<string, AnimatedFrameTrack>();
   private readonly reverseCaches = new Map<string, CachedSourceFrames>();
   private layout: VideoSequenceLayout = {
     items: [],
@@ -254,6 +253,11 @@ class ExportSequenceVideoSampler {
 
     for (const src of activeSources) {
       if (isCancelled()) return;
+      if (src.animatedTrack) {
+        this.animatedTracks.set(src.id, src.animatedTrack);
+        sourceDurations[src.id] = src.animatedTrack.totalDuration;
+        continue;
+      }
       const blobUrl = URL.createObjectURL(src.blob);
       const primary = createHiddenExportVideo(blobUrl);
       await waitForVideoReady(primary, 6500);
@@ -278,12 +282,16 @@ class ExportSequenceVideoSampler {
     this.layout = layoutVideoSequence(this.clips, this.startOffset, sourceDurations);
     if (this.layout.items.length === 0) return;
 
-    // Allocate secondary decoder only for sources that crossfade against themselves
+    // Allocate secondary decoder only for video sources that crossfade against themselves
     const needsSecondaryFor = new Set<string>();
     for (let i = 1; i < this.layout.items.length; i++) {
       const prev = this.layout.items[i - 1];
       const curr = this.layout.items[i];
-      if (curr.effectiveCrossfadeIn > 0.02 && prev.clip.sourceId === curr.clip.sourceId) {
+      if (
+        curr.effectiveCrossfadeIn > 0.02 &&
+        prev.clip.sourceId === curr.clip.sourceId &&
+        !this.animatedTracks.has(curr.clip.sourceId)
+      ) {
         needsSecondaryFor.add(curr.clip.sourceId);
       }
     }
@@ -411,6 +419,12 @@ class ExportSequenceVideoSampler {
     sample: SequenceClipSample,
     preferSecondaryDeck: boolean,
   ): Promise<{ source: HTMLVideoElement | ImageBitmap; width?: number; height?: number } | null> {
+    const animTrack = this.animatedTracks.get(sample.sourceId);
+    if (animTrack) {
+      const bmp = sampleAnimatedFrame(animTrack, sample.sourceTime);
+      return bmp ? { source: bmp, width: bmp.width, height: bmp.height } : null;
+    }
+
     const cache = this.reverseCaches.get(sample.sourceId);
     if (
       cache &&
@@ -486,7 +500,15 @@ class ExportSequenceVideoSampler {
     const sample = resolveSequencePlaybackSample(songTime, this.layout, this.tailRepeat);
     if (!sample) return null;
 
-    const syncOne = (s: SequenceClipSample, useSec: boolean): HTMLVideoElement | null => {
+    const syncOne = (
+      s: SequenceClipSample,
+      useSec: boolean,
+    ): { source: HTMLVideoElement | ImageBitmap; width?: number; height?: number } | null => {
+      const animTrack = this.animatedTracks.get(s.sourceId);
+      if (animTrack) {
+        const bmp = sampleAnimatedFrame(animTrack, s.sourceTime);
+        return bmp ? { source: bmp, width: bmp.width, height: bmp.height } : null;
+      }
       const pool = this.decks.get(s.sourceId);
       if (!pool) return null;
       const el = useSec && pool.secondary ? pool.secondary : pool.primary;
@@ -519,7 +541,7 @@ class ExportSequenceVideoSampler {
           }
         }
       }
-      return el.readyState >= 2 && el.videoWidth > 0 ? el : null;
+      return el.readyState >= 2 && el.videoWidth > 0 ? { source: el } : null;
     };
 
     const p = syncOne(sample.primary, false);
@@ -527,11 +549,19 @@ class ExportSequenceVideoSampler {
     if (sample.secondary) {
       const sameSrc = sample.secondary.sourceId === sample.primary.sourceId;
       const s = syncOne(sample.secondary, sameSrc);
-      if (s && s !== p) {
-        return { primary: p, secondary: s, blendAlpha: sample.blendAlpha };
+      if (s && s.source !== p.source) {
+        return {
+          primary: p.source,
+          primaryWidth: p.width,
+          primaryHeight: p.height,
+          secondary: s.source,
+          secondaryWidth: s.width,
+          secondaryHeight: s.height,
+          blendAlpha: sample.blendAlpha,
+        };
       }
     }
-    return { primary: p };
+    return { primary: p.source, primaryWidth: p.width, primaryHeight: p.height };
   }
 
   dispose(): void {
@@ -554,6 +584,7 @@ class ExportSequenceVideoSampler {
       URL.revokeObjectURL(pool.blobUrl);
     }
     this.decks.clear();
+    this.animatedTracks.clear();
   }
 }
 
@@ -933,10 +964,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       if (isCancelled) return;
     }
 
-    const spectrumAnalyzer = backgroundConfig.showVisualizer
-      ? new OfflineSpectrumAnalyzer(slicedAudio)
-      : null;
-
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = outDims.width;
     exportCanvas.height = outDims.height;
@@ -1030,7 +1057,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
       const relSec = frameIdx / fps;
       const songTime = Math.min(clipEnd, clipStart + relSec);
-      const freqData = spectrumAnalyzer ? spectrumAnalyzer.getBinsAt(relSec) : null;
       const videoFrameData =
         videoSampler && videoSampler.hasActiveSequence()
           ? await videoSampler.getFrameAt(songTime)
@@ -1053,7 +1079,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         translationDirection,
         textOverlays,
         positions,
-        frequencyData: freqData,
       });
 
       if (previewCtx && frameIdx % 3 === 0) {
@@ -1190,8 +1215,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     );
 
     try {
-      const { analyser, mediaStreamDestination } = await ensureAudioGraphReady();
-      const freqBuffer = new Uint8Array(analyser.frequencyBinCount);
+      const { mediaStreamDestination } = await ensureAudioGraphReady();
       if (isCancelled) return;
 
       const exportCanvas = document.createElement('canvas');
@@ -1257,7 +1281,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         translationDirection,
         textOverlays,
         positions,
-        frequencyData: freqBuffer,
       });
 
       const canvasStream = exportCanvas.captureStream(fps);
@@ -1339,7 +1362,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       };
 
       const handleEnded = () => {
-        analyser.getByteFrequencyData(freqBuffer);
         const endVideoFrame =
           rtSampler && rtSampler.hasActiveSequence() ? rtSampler.syncRealtime(clipEnd, false) : null;
         renderStudioFrame({
@@ -1358,7 +1380,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
           translationDirection,
           textOverlays,
           positions,
-          frequencyData: freqBuffer,
         });
         finishRecording();
       };
@@ -1380,7 +1401,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
         const rawNow = audioElement.currentTime;
         const clampedNow = Math.max(clipStart, Math.min(clipEnd, rawNow));
-        analyser.getByteFrequencyData(freqBuffer);
 
         const liveVideoFrame =
           rtSampler && rtSampler.hasActiveSequence()
@@ -1403,7 +1423,6 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
           translationDirection,
           textOverlays,
           positions,
-          frequencyData: freqBuffer,
         });
 
         if (previewCtx) {

@@ -28,6 +28,11 @@ import type {
 } from '../types/studio';
 import { formatTimeDisplay } from '../utils/subtitleParser';
 import {
+  isAnimatedCandidateFile,
+  isVideoContainerFile,
+  VIDEO_AND_ANIMATED_ACCEPT,
+} from '../utils/mediaFormats';
+import {
   MIN_VIDEO_CLIP_SECONDS,
   type SequenceCoverageStats,
   type VideoSequenceLayout,
@@ -86,9 +91,13 @@ const MIN_SONG_RANGE_SEC = 0.5;
 const ZOOM_OPTIONS = [1, 2, 4] as const;
 const MAGNETIC_SNAP_SEC = 0.3;
 
-function isVideoFile(file: File): boolean {
-  if (file.type.startsWith('video/')) return true;
-  return /\.(mp4|webm|mov|m4v|mkv|ogv)$/i.test(file.name);
+function isAcceptedTimelineMedia(file: File): boolean {
+  return (
+    isVideoContainerFile(file) ||
+    isAnimatedCandidateFile(file) ||
+    file.type === 'image/webp' ||
+    /\.webp$/i.test(file.name)
+  );
 }
 
 type DragState =
@@ -351,7 +360,7 @@ export function TimelinePanel({
     setIsVideoDragOver(false);
     if (isExporting) return;
     const file = event.dataTransfer.files?.[0];
-    if (file && isVideoFile(file)) {
+    if (file && isAcceptedTimelineMedia(file)) {
       onAddVideoFile(file);
     }
   };
@@ -367,11 +376,11 @@ export function TimelinePanel({
       <input
         ref={videoFileInputRef}
         type="file"
-        accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v"
+        accept={VIDEO_AND_ANIMATED_ACCEPT}
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file && isVideoFile(file)) onAddVideoFile(file);
+          if (file && isAcceptedTimelineMedia(file)) onAddVideoFile(file);
           e.target.value = '';
         }}
       />
@@ -881,7 +890,11 @@ export function TimelinePanel({
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>
-                      افزودن ویدیو به تایم‌لاین (یا فایل MP4/WebM را اینجا رها کنید) — برای جابجایی، برش و کپی
+                      افزودن ویدیو یا GIF به تایم‌لاین (
+                      <span dir="ltr" className="font-latin-mono text-[10px]">
+                        MP4, WebM, MOV, MKV, GIF
+                      </span>
+                      ) — برای جابجایی، برش و کپی
                     </span>
                   </button>
                 ) : (
@@ -995,6 +1008,11 @@ export function TimelinePanel({
                               <span className="rounded bg-black/55 px-1 py-0.5 text-[9px] text-white">
                                 #{item.clipIndex + 1}
                               </span>
+                              {src?.mediaKind === 'gif' && (
+                                <span className="rounded bg-purple-500/75 px-1 py-0.5 text-[8px] font-bold text-white">
+                                  GIF
+                                </span>
+                              )}
                               {isReverse && <span className="text-purple-200">⟲</span>}
                               {Math.abs(item.playbackRate - 1) > 0.04 && (
                                 <span className="rounded bg-black/55 px-1 text-[9px] text-amber-200">

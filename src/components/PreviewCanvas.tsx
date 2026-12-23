@@ -36,7 +36,6 @@ interface PreviewCanvasProps {
   translationDirection: TextDirection;
   textOverlays: TextOverlay[];
   positions: TrackPositions;
-  getFrequencyData: () => Uint8Array | null;
   onPositionChange: (targetId: string, position: BoxPosition) => void;
   onSelectOverlay?: (overlayId: string) => void;
   onResetPositions: () => void;
@@ -87,7 +86,6 @@ export function PreviewCanvas({
   translationDirection,
   textOverlays,
   positions,
-  getFrequencyData,
   onPositionChange,
   onSelectOverlay,
   onResetPositions,
@@ -182,7 +180,6 @@ export function PreviewCanvas({
     if (canvas.width !== dims.width) canvas.width = dims.width;
     if (canvas.height !== dims.height) canvas.height = dims.height;
 
-    const freqData = backgroundConfig.showVisualizer ? getFrequencyData() : null;
     const videoFrame = getBackgroundVideoFrame
       ? getBackgroundVideoFrame(currentTime, isPlaying)
       : null;
@@ -203,7 +200,6 @@ export function PreviewCanvas({
       translationDirection,
       textOverlays,
       positions,
-      frequencyData: freqData,
       interactive: {
         hoveredId,
         draggingId,
@@ -233,7 +229,6 @@ export function PreviewCanvas({
     hoveredId,
     draggingId,
     showCenterSnapGuide,
-    getFrequencyData,
   ]);
 
   useEffect(() => {
