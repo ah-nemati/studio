@@ -1,4 +1,5 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { drawMediaFullscreenNoCrop } from './canvasRenderer';
 import { getAnimatedMimeType, isGifFile } from './mediaFormats';
 
 export interface AnimatedFrameTrack {
@@ -602,7 +603,7 @@ export function disposeAnimatedTrack(track?: AnimatedFrameTrack): void {
 
 /**
  * Directly converts an uploaded GIF / animated WebP / APNG into a full-screen 1920×1080 MP4 file
- * (filling edge-to-edge with cover framing, H.264 High Profile via WebCodecs or WebM fallback).
+ * showing 100% of the frame uncropped over a smooth blurred backdrop (zero black bars).
  */
 export async function convertAnimatedTrackToMp4(
   track: AnimatedFrameTrack,
@@ -618,12 +619,9 @@ export async function convertAnimatedTrackToMp4(
   if (!ctx) throw new Error('امکان آماده‌سازی بوم تبدیل GIF به MP4 وجود ندارد.');
 
   const drawCoverFrame = (bmp: ImageBitmap) => {
-    const scale = Math.max(outWidth / bmp.width, outHeight / bmp.height);
-    const dw = bmp.width * scale;
-    const dh = bmp.height * scale;
     ctx.fillStyle = '#090a0e';
     ctx.fillRect(0, 0, outWidth, outHeight);
-    ctx.drawImage(bmp, (outWidth - dw) / 2, (outHeight - dh) / 2, dw, dh);
+    drawMediaFullscreenNoCrop(ctx, bmp, bmp.width, bmp.height, outWidth, outHeight, 0, 1);
   };
 
   // Prefer fast offline WebCodecs H.264 MP4 muxing

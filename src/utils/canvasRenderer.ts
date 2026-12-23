@@ -173,6 +173,152 @@ function resolveDrawableSource(
   return { source: raw, width: w, height: h };
 }
 
+let backdropScratchA: HTMLCanvasElement | null = null;
+let backdropCtxA: CanvasRenderingContext2D | null = null;
+let backdropScratchB: HTMLCanvasElement | null = null;
+let backdropCtxB: CanvasRenderingContext2D | null = null;
+
+function getBackdropScratch(
+  which: 'A' | 'B',
+  w: number,
+  h: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  if (which === 'A') {
+    if (!backdropScratchA) {
+      backdropScratchA = document.createElement('canvas');
+      backdropCtxA = backdropScratchA.getContext('2d');
+    }
+    if (!backdropCtxA) return null;
+    if (backdropScratchA.width !== w) backdropScratchA.width = w;
+    if (backdropScratchA.height !== h) backdropScratchA.height = h;
+    return { canvas: backdropScratchA, ctx: backdropCtxA };
+  }
+  if (!backdropScratchB) {
+    backdropScratchB = document.createElement('canvas');
+    backdropCtxB = backdropScratchB.getContext('2d');
+  }
+  if (!backdropCtxB) return null;
+  if (backdropScratchB.width !== w) backdropScratchB.width = w;
+  if (backdropScratchB.height !== h) backdropScratchB.height = h;
+  return { canvas: backdropScratchB, ctx: backdropCtxB };
+}
+
+/**
+ * Renders any photo, video frame, or GIF frame inside a unified fullscreen canvas (e.g. 1920x1080)
+ * with ZERO cropping and ZERO black bars:
+ * - Matching aspect ratios (~16:9) fill edge-to-edge in a single pass.
+ * - Portrait, square, or ultrawide media shows 100% uncropped in the center over a fast,
+ *   silky, cross-browser blurred backdrop sampled from the exact same media.
+ */
+export function drawMediaFullscreenNoCrop(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  srcWidth: number,
+  srcHeight: number,
+  width: number,
+  height: number,
+  blurPx = 0,
+  alpha = 1,
+): void {
+  if (alpha <= 0.001 || srcWidth <= 0 || srcHeight <= 0 || width <= 0 || height <= 0) return;
+
+  const srcAspect = srcWidth / srcHeight;
+  const dstAspect = width / height;
+  const aspectDiff = Math.abs(srcAspect / dstAspect - 1);
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+
+  if (aspectDiff < 0.02) {
+    const blurMargin = blurPx > 0 ? blurPx * 3 : 0;
+    const targetW = width + blurMargin * 2;
+    const targetH = height + blurMargin * 2;
+    const scale = Math.max(targetW / srcWidth, targetH / srcHeight);
+    const dw = srcWidth * scale;
+    const dh = srcHeight * scale;
+    ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
+    ctx.drawImage(source, (width - dw) / 2, (height - dh) / 2, dw, dh);
+    ctx.filter = 'none';
+    ctx.restore();
+    return;
+  }
+
+  // 1) Fast multi-step low-res blurred backdrop (runs smoothly at 30-60 FPS even without GPU blur)
+  const tinyW = 96;
+  const tinyH = Math.max(36, Math.round(tinyW / dstAspect));
+  const passA = getBackdropScratch('A', tinyW, tinyH);
+  const passB = getBackdropScratch('B', tinyW, tinyH);
+  if (passA && passB) {
+    const sScale = Math.max(tinyW / srcWidth, tinyH / srcHeight);
+    const sw = srcWidth * sScale;
+    const sh = srcHeight * sScale;
+    passA.ctx.imageSmoothingEnabled = true;
+    passA.ctx.imageSmoothingQuality = 'high';
+    passA.ctx.clearRect(0, 0, tinyW, tinyH);
+    passA.ctx.drawImage(source, (tinyW - sw) / 2, (tinyH - sh) / 2, sw, sh);
+
+    // Extra soft low-res blur pass (cheap ~5k px; overscan avoids dark Gaussian edges)
+    passB.ctx.imageSmoothingEnabled = true;
+    passB.ctx.imageSmoothingQuality = 'high';
+    passB.ctx.clearRect(0, 0, tinyW, tinyH);
+    const lowBlur = 2.6 + Math.min(4, blurPx * 0.12);
+    passB.ctx.filter = `blur(${lowBlur.toFixed(1)}px)`;
+    passB.ctx.drawImage(passA.canvas, -6, -6, tinyW + 12, tinyH + 12);
+    passB.ctx.filter = 'none';
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(passB.canvas, 0, 0, width, height);
+  } else {
+    const coverScale = Math.max(width / srcWidth, height / srcHeight);
+    const cw = srcWidth * coverScale;
+    const ch = srcHeight * coverScale;
+    ctx.filter = `blur(${Math.max(24, blurPx + 18)}px)`;
+    ctx.drawImage(source, (width - cw) / 2 - 36, (height - ch) / 2 - 36, cw + 72, ch + 72);
+    ctx.filter = 'none';
+  }
+
+  // Subtle dark veil so the crisp uncropped foreground pops cleanly over the blurred backdrop
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+  ctx.fillRect(0, 0, width, height);
+
+  // 2) Full 100% uncropped foreground media centered cleanly
+  const containScale = Math.min(width / srcWidth, height / srcHeight);
+  const drawW = srcWidth * containScale;
+  const drawH = srcHeight * containScale;
+  const drawX = (width - drawW) / 2;
+  const drawY = (height - drawH) / 2;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (blurPx > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(drawX, drawY, drawW, drawH);
+    ctx.clip();
+    const fgPad = blurPx * 2;
+    const fgScale = Math.max((drawW + fgPad * 2) / srcWidth, (drawH + fgPad * 2) / srcHeight);
+    const fw = srcWidth * fgScale;
+    const fh = srcHeight * fgScale;
+    ctx.filter = `blur(${blurPx}px)`;
+    ctx.drawImage(source, (width - fw) / 2, (height - fh) / 2, fw, fh);
+    ctx.filter = 'none';
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+    ctx.shadowBlur = 40;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 6;
+    ctx.drawImage(source, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 function drawFittedMedia(
   ctx: CanvasRenderingContext2D,
   media: ResolvedMediaSource,
@@ -181,24 +327,7 @@ function drawFittedMedia(
   blurPx: number,
   alpha: number,
 ): void {
-  if (alpha <= 0.001) return;
-
-  const blurMargin = blurPx > 0 ? blurPx * 3 : 0;
-  const targetW = width + blurMargin * 2;
-  const targetH = height + blurMargin * 2;
-  const fitScale = Math.max(targetW / media.width, targetH / media.height);
-
-  const drawW = media.width * fitScale;
-  const drawH = media.height * fitScale;
-  const drawX = (width - drawW) / 2;
-  const drawY = (height - drawH) / 2;
-
-  ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
-  ctx.drawImage(media.source, drawX, drawY, drawW, drawH);
-  ctx.filter = 'none';
-  ctx.restore();
+  drawMediaFullscreenNoCrop(ctx, media.source, media.width, media.height, width, height, blurPx, alpha);
 }
 
 function drawBackground(
