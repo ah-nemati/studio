@@ -16,7 +16,6 @@ import type {
   VideoTailRepeatMode,
 } from '../types/studio';
 import {
-  ASPECT_RATIOS,
   getExportDimensions,
   getMotionLevel,
   getTargetAudioBitrate,
@@ -42,6 +41,8 @@ export interface VideoExportOptions {
     mediaStreamDestination: MediaStreamAudioDestinationNode;
   }>;
   aspectRatio: AspectRatioKey;
+  /** Exact dimensions matched to the uploaded photo/video/GIF (no crop, no blur) */
+  outputDims?: { width: number; height: number };
   quality: ExportQualityKey;
   fps: ExportFps;
   compression: ExportCompressionMode;
@@ -772,6 +773,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     audioBlob,
     ensureAudioGraphReady,
     aspectRatio,
+    outputDims: explicitOutputDims,
     quality,
     fps,
     compression,
@@ -796,8 +798,8 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
   } = options;
 
   const hasBackgroundVideo = videoSources.length > 0 && videoClips.length > 0;
-  const refDims = ASPECT_RATIOS[aspectRatio];
-  const outDims = getExportDimensions(aspectRatio, quality);
+  const outDims = explicitOutputDims ?? getExportDimensions(aspectRatio, quality);
+  const refDims = outDims;
   const motionLevel = getMotionLevel(backgroundConfig, hasBackgroundVideo);
   const targetVideoBitrate = getTargetVideoBitrate(quality, fps, compression, motionLevel);
   const targetAudioBitrate = getTargetAudioBitrate(quality, compression);

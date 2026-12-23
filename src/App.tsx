@@ -33,6 +33,7 @@ import type {
   VideoTailRepeatMode,
 } from './types/studio';
 import {
+  computeMatchedOutputDimensions,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_ORIGINAL_STYLE,
@@ -164,7 +165,26 @@ export function App() {
 
   const hasActiveVideo = backgroundMode === 'video' && videoLayout.items.length > 0;
 
-  const outputDims = { width: FULLSCREEN_OUTPUT.width, height: FULLSCREEN_OUTPUT.height };
+  // Always match the exported frame to the uploaded photo, video, or GIF's exact dimensions
+  // so 100% of the media is shown with zero cropping, zero blur, and zero side bars.
+  const outputDims = useMemo(() => {
+    if (hasActiveVideo) {
+      const firstClip = videoLayout.items[0]?.clip;
+      const firstSource = firstClip
+        ? videoEngine.sources.find((s) => s.id === firstClip.sourceId)
+        : undefined;
+      if (firstSource?.info.width && firstSource?.info.height) {
+        return computeMatchedOutputDimensions(firstSource.info.width, firstSource.info.height);
+      }
+    }
+    if (backgroundImage && backgroundImage.naturalWidth > 0 && backgroundImage.naturalHeight > 0) {
+      return computeMatchedOutputDimensions(
+        backgroundImage.naturalWidth,
+        backgroundImage.naturalHeight,
+      );
+    }
+    return { width: FULLSCREEN_OUTPUT.width, height: FULLSCREEN_OUTPUT.height };
+  }, [hasActiveVideo, videoLayout.items, videoEngine.sources, backgroundImage]);
 
   // Reset trim bounds when a new song loads
   useEffect(() => {
@@ -626,6 +646,7 @@ export function App() {
       audioBlob: audioEngine.getAudioBlob(),
       ensureAudioGraphReady: audioEngine.ensureAudioGraphReady,
       aspectRatio: '16:9',
+      outputDims,
       quality: FULLSCREEN_OUTPUT.quality,
       fps: FULLSCREEN_OUTPUT.fps,
       compression: FULLSCREEN_OUTPUT.compression,
@@ -669,6 +690,7 @@ export function App() {
     hasActiveVideo,
     backgroundMode,
     aspectRatio,
+    outputDims,
     exportSettings,
     trimRange.start,
     trimRange.end,
@@ -1083,6 +1105,7 @@ export function App() {
       <ExportModal
         isOpen={isExportModalOpen}
         progress={exportProgress}
+        outputDims={outputDims}
         motionLevel={getMotionLevel(backgroundConfig, hasActiveVideo)}
         videoSummaryLabel={videoBadgeLabel}
         audioDuration={audioEngine.duration}

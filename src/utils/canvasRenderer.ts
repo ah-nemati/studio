@@ -173,43 +173,11 @@ function resolveDrawableSource(
   return { source: raw, width: w, height: h };
 }
 
-let backdropScratchA: HTMLCanvasElement | null = null;
-let backdropCtxA: CanvasRenderingContext2D | null = null;
-let backdropScratchB: HTMLCanvasElement | null = null;
-let backdropCtxB: CanvasRenderingContext2D | null = null;
-
-function getBackdropScratch(
-  which: 'A' | 'B',
-  w: number,
-  h: number,
-): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  if (typeof document === 'undefined') return null;
-  if (which === 'A') {
-    if (!backdropScratchA) {
-      backdropScratchA = document.createElement('canvas');
-      backdropCtxA = backdropScratchA.getContext('2d');
-    }
-    if (!backdropCtxA) return null;
-    if (backdropScratchA.width !== w) backdropScratchA.width = w;
-    if (backdropScratchA.height !== h) backdropScratchA.height = h;
-    return { canvas: backdropScratchA, ctx: backdropCtxA };
-  }
-  if (!backdropScratchB) {
-    backdropScratchB = document.createElement('canvas');
-    backdropCtxB = backdropScratchB.getContext('2d');
-  }
-  if (!backdropCtxB) return null;
-  if (backdropScratchB.width !== w) backdropScratchB.width = w;
-  if (backdropScratchB.height !== h) backdropScratchB.height = h;
-  return { canvas: backdropScratchB, ctx: backdropCtxB };
-}
-
 /**
- * Renders any photo, video frame, or GIF frame inside a unified fullscreen canvas (e.g. 1920x1080)
- * with ZERO cropping and ZERO black bars:
- * - Matching aspect ratios (~16:9) fill edge-to-edge in a single pass.
- * - Portrait, square, or ultrawide media shows 100% uncropped in the center over a fast,
- *   silky, cross-browser blurred backdrop sampled from the exact same media.
+ * Renders the exact full photo, video frame, or GIF frame with ZERO cropping and ZERO blurred sides.
+ * Output dimensions automatically match the primary media's exact aspect ratio, so it fills the
+ * frame edge-to-edge cleanly. If a secondary clip in a mixed-ratio timeline has a different aspect
+ * ratio, it is shown 100% uncropped centered over solid black (no blur, no crop).
  */
 export function drawMediaFullscreenNoCrop(
   ctx: CanvasRenderingContext2D,
@@ -229,8 +197,11 @@ export function drawMediaFullscreenNoCrop(
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   if (aspectDiff < 0.02) {
+    // Exact native aspect match: fill edge-to-edge directly with zero crop and zero blur bars
     const blurMargin = blurPx > 0 ? blurPx * 3 : 0;
     const targetW = width + blurMargin * 2;
     const targetH = height + blurMargin * 2;
@@ -244,54 +215,15 @@ export function drawMediaFullscreenNoCrop(
     return;
   }
 
-  // 1) Fast multi-step low-res blurred backdrop (runs smoothly at 30-60 FPS even without GPU blur)
-  const tinyW = 96;
-  const tinyH = Math.max(36, Math.round(tinyW / dstAspect));
-  const passA = getBackdropScratch('A', tinyW, tinyH);
-  const passB = getBackdropScratch('B', tinyW, tinyH);
-  if (passA && passB) {
-    const sScale = Math.max(tinyW / srcWidth, tinyH / srcHeight);
-    const sw = srcWidth * sScale;
-    const sh = srcHeight * sScale;
-    passA.ctx.imageSmoothingEnabled = true;
-    passA.ctx.imageSmoothingQuality = 'high';
-    passA.ctx.clearRect(0, 0, tinyW, tinyH);
-    passA.ctx.drawImage(source, (tinyW - sw) / 2, (tinyH - sh) / 2, sw, sh);
-
-    // Extra soft low-res blur pass (cheap ~5k px; overscan avoids dark Gaussian edges)
-    passB.ctx.imageSmoothingEnabled = true;
-    passB.ctx.imageSmoothingQuality = 'high';
-    passB.ctx.clearRect(0, 0, tinyW, tinyH);
-    const lowBlur = 2.6 + Math.min(4, blurPx * 0.12);
-    passB.ctx.filter = `blur(${lowBlur.toFixed(1)}px)`;
-    passB.ctx.drawImage(passA.canvas, -6, -6, tinyW + 12, tinyH + 12);
-    passB.ctx.filter = 'none';
-
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(passB.canvas, 0, 0, width, height);
-  } else {
-    const coverScale = Math.max(width / srcWidth, height / srcHeight);
-    const cw = srcWidth * coverScale;
-    const ch = srcHeight * coverScale;
-    ctx.filter = `blur(${Math.max(24, blurPx + 18)}px)`;
-    ctx.drawImage(source, (width - cw) / 2 - 36, (height - ch) / 2 - 36, cw + 72, ch + 72);
-    ctx.filter = 'none';
-  }
-
-  // Subtle dark veil so the crisp uncropped foreground pops cleanly over the blurred backdrop
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+  // Secondary clip with a different ratio than clip #1: show 100% uncropped over clean black
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, width, height);
 
-  // 2) Full 100% uncropped foreground media centered cleanly
   const containScale = Math.min(width / srcWidth, height / srcHeight);
   const drawW = srcWidth * containScale;
   const drawH = srcHeight * containScale;
   const drawX = (width - drawW) / 2;
   const drawY = (height - drawH) / 2;
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
 
   if (blurPx > 0) {
     ctx.save();
@@ -307,13 +239,7 @@ export function drawMediaFullscreenNoCrop(
     ctx.filter = 'none';
     ctx.restore();
   } else {
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
-    ctx.shadowBlur = 40;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 6;
     ctx.drawImage(source, drawX, drawY, drawW, drawH);
-    ctx.restore();
   }
 
   ctx.restore();

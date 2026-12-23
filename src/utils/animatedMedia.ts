@@ -602,8 +602,8 @@ export function disposeAnimatedTrack(track?: AnimatedFrameTrack): void {
 }
 
 /**
- * Directly converts an uploaded GIF / animated WebP / APNG into a full-screen 1920×1080 MP4 file
- * showing 100% of the frame uncropped over a smooth blurred backdrop (zero black bars).
+ * Directly converts an uploaded GIF / animated WebP / APNG into an MP4 file matching the
+ * exact native aspect ratio (zero crop, zero blurred sides, zero black bars).
  */
 export async function convertAnimatedTrackToMp4(
   track: AnimatedFrameTrack,
