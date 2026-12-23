@@ -1,46 +1,61 @@
-import type { VideoBackgroundConfig } from '../types/studio';
+import type {
+  VideoClipDirection,
+  VideoClipSegment,
+  VideoTailRepeatMode,
+} from '../types/studio';
 
 export const MIN_VIDEO_CLIP_SECONDS = 0.2;
 export const MAX_VIDEO_CROSSFADE_SECONDS = 1.5;
+export const MAX_AUTO_FILL_CLIPS = 48;
 
-export interface ResolvedVideoBounds {
-  /** Safe upper bound inside the video file to avoid black EOF frames */
+export interface SequenceClipLayoutItem {
+  clip: VideoClipSegment;
+  clipIndex: number;
+  sourceDuration: number;
   maxSafeTime: number;
   clipStart: number;
   clipEnd: number;
   clipDuration: number;
   playbackRate: number;
-  effectiveCrossfade: number;
-  /** Repeat period length (seconds in scaled video time) */
-  period: number;
+  timelineDuration: number;
+  effectiveCrossfadeIn: number;
+  effectiveGapBefore: number;
+  timelineStart: number;
+  timelineEnd: number;
 }
 
-export interface VideoPlaybackSample {
-  /** Source timestamp (seconds) for the primary video frame */
-  primaryTime: number;
-  /** Source timestamp (seconds) for the incoming frame when crossfading across a loop seam */
-  secondaryTime: number | null;
-  /** Smoothstep blend factor (0..1) of secondary over primary */
+export interface VideoSequenceLayout {
+  items: SequenceClipLayoutItem[];
+  startOffset: number;
+  endTime: number;
+  sequenceDuration: number;
+}
+
+export interface SequenceClipSample {
+  clipId: string;
+  clipIndex: number;
+  sourceId: string;
+  sourceTime: number;
+  direction: VideoClipDirection;
+  playbackRate: number;
+}
+
+export interface SequencePlaybackSample {
+  primary: SequenceClipSample;
+  secondary: SequenceClipSample | null;
   blendAlpha: number;
-  /** Playback direction for live HTMLVideoElement playback optimization */
-  direction: 'forward' | 'reverse' | 'hold';
-  /** True when songTime is before startOffset (holds clipStart frame) */
   isBeforeStart: boolean;
-  /** True when loopMode === 'hold' and playback reached clipEnd */
   isEndedHold: boolean;
-  /** Monotonic cycle index for dual-deck A/B loop crossfading */
   cycleIndex: number;
-  /** Position inside the current cycle (0..period) in scaled clip time */
-  cycleLocalTime: number;
-  /** Resolved bounds used to compute this sample */
-  bounds: ResolvedVideoBounds;
 }
 
-export interface VideoLoopStats {
-  clipDuration: number;
-  effectiveDurationOnSong: number;
-  /** Approximate number of forward/boomerang repetitions needed to cover the song */
-  repeatCount: number;
+export interface SequenceCoverageStats {
+  totalVideoDuration: number;
+  coveredEndTime: number;
+  targetEndTime: number;
+  shortfallSec: number;
+  clipCount: number;
+  isCovered: boolean;
   summaryLabel: string;
 }
 
@@ -53,243 +68,469 @@ function smoothstep(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
-/**
- * Computes safe trimmed clip boundaries and crossfade length for a source video.
- * Keeps clipEnd ~40ms before exact EOF so browsers never render a blank/black tail frame.
- */
-export function resolveVideoBounds(
-  videoDuration: number,
-  config: VideoBackgroundConfig,
-): ResolvedVideoBounds {
-  const safeDur = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : 0;
-  const maxSafeTime = safeDur > 0.08 ? Math.max(0, safeDur - 0.04) : safeDur;
+let clipSeqCounter = 1;
 
-  const clipStart = clamp(
-    Number.isFinite(config.trimStart) ? config.trimStart : 0,
-    0,
-    Math.max(0, maxSafeTime - Math.min(MIN_VIDEO_CLIP_SECONDS, maxSafeTime)),
-  );
+export function createVideoClipId(prefix = 'clip'): string {
+  clipSeqCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${clipSeqCounter}`;
+}
 
-  const requestedEnd =
-    Number.isFinite(config.trimEnd) && config.trimEnd > 0 ? config.trimEnd : safeDur;
-  const minEnd = Math.min(maxSafeTime, clipStart + MIN_VIDEO_CLIP_SECONDS);
-  const clipEnd = clamp(requestedEnd, minEnd, maxSafeTime);
-  const clipDuration = Math.max(0.05, clipEnd - clipStart);
+export function getMaxSafeSourceTime(sourceDuration: number): number {
+  const safeDur = Number.isFinite(sourceDuration) && sourceDuration > 0 ? sourceDuration : 0;
+  return safeDur > 0.08 ? Math.max(0, safeDur - 0.04) : safeDur;
+}
 
-  const playbackRate = clamp(
-    Number.isFinite(config.playbackRate) ? config.playbackRate : 1,
-    0.25,
-    2.0,
-  );
+export function getMaxCrossfadeBetween(prevTimelineDur: number, nextTimelineDur: number): number {
+  const shortest = Math.min(prevTimelineDur, nextTimelineDur);
+  if (shortest <= 0.5) return 0;
+  return Number(Math.min(MAX_VIDEO_CROSSFADE_SECONDS, (shortest - 0.2) * 0.4).toFixed(2));
+}
 
-  const maxAllowedCrossfade = getMaxCrossfadeForDuration(clipDuration);
-  const effectiveCrossfade =
-    config.loopMode === 'loop' && maxAllowedCrossfade > 0
-      ? clamp(Number.isFinite(config.crossfade) ? config.crossfade : 0, 0, maxAllowedCrossfade)
-      : 0;
-
-  const period =
-    config.loopMode === 'loop' && effectiveCrossfade > 0.02
-      ? Math.max(0.1, clipDuration - effectiveCrossfade)
-      : config.loopMode === 'pingpong'
-        ? clipDuration * 2
-        : clipDuration;
-
+export function createClipFromSource(
+  sourceId: string,
+  sourceDuration: number,
+  label = 'ویدیو',
+): VideoClipSegment {
+  const maxSafeTime = getMaxSafeSourceTime(sourceDuration);
   return {
-    maxSafeTime,
-    clipStart,
-    clipEnd,
-    clipDuration,
-    playbackRate,
-    effectiveCrossfade: effectiveCrossfade > 0.02 ? effectiveCrossfade : 0,
-    period,
+    id: createVideoClipId('clip'),
+    sourceId,
+    label,
+    trimStart: 0,
+    trimEnd: Number(maxSafeTime.toFixed(2)),
+    playbackRate: 1,
+    direction: 'forward',
+    crossfadeIn: 0,
   };
 }
 
 /**
- * Returns the maximum safe crossfade overlap for a trimmed clip length.
+ * Computes deterministic timeline start/end bounds for every clip in the video sequence,
+ * clamping trims safely before EOF and resolving crossfade overlaps cleanly.
  */
-export function getMaxCrossfadeForDuration(clipDuration: number): number {
-  if (clipDuration <= 0.6) return 0;
-  return Number(Math.min(MAX_VIDEO_CROSSFADE_SECONDS, (clipDuration - 0.3) * 0.4).toFixed(2));
+export function layoutVideoSequence(
+  clips: VideoClipSegment[],
+  startOffset: number,
+  sourceDurations: Record<string, number>,
+): VideoSequenceLayout {
+  const safeOffset = Math.max(0, Number.isFinite(startOffset) ? startOffset : 0);
+  const items: SequenceClipLayoutItem[] = [];
+
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    const sourceDuration = sourceDurations[clip.sourceId] ?? 0;
+    if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) continue;
+
+    const maxSafeTime = getMaxSafeSourceTime(sourceDuration);
+    const clipStart = clamp(
+      Number.isFinite(clip.trimStart) ? clip.trimStart : 0,
+      0,
+      Math.max(0, maxSafeTime - Math.min(MIN_VIDEO_CLIP_SECONDS, maxSafeTime)),
+    );
+    const requestedEnd =
+      Number.isFinite(clip.trimEnd) && clip.trimEnd > 0 ? clip.trimEnd : maxSafeTime;
+    const minEnd = Math.min(maxSafeTime, clipStart + MIN_VIDEO_CLIP_SECONDS);
+    const clipEnd = clamp(requestedEnd, minEnd, maxSafeTime);
+    const clipDuration = Math.max(0.05, clipEnd - clipStart);
+    const playbackRate = clamp(
+      Number.isFinite(clip.playbackRate) ? clip.playbackRate : 1,
+      0.25,
+      2.5,
+    );
+    const timelineDuration = clipDuration / playbackRate;
+
+    const prev = items.length > 0 ? items[items.length - 1] : null;
+    const effectiveGapBefore =
+      prev && Number.isFinite(clip.gapBefore) && (clip.gapBefore ?? 0) > 0.02
+        ? Math.max(0, clip.gapBefore ?? 0)
+        : 0;
+    const maxFade =
+      prev && effectiveGapBefore === 0
+        ? getMaxCrossfadeBetween(prev.timelineDuration, timelineDuration)
+        : 0;
+    const rawFade = Number.isFinite(clip.crossfadeIn) ? clip.crossfadeIn : 0;
+    const effectiveCrossfadeIn =
+      prev && maxFade > 0 && rawFade > 0.02 ? clamp(rawFade, 0, maxFade) : 0;
+
+    const timelineStart = prev
+      ? Math.max(prev.timelineStart + 0.05, prev.timelineEnd - effectiveCrossfadeIn + effectiveGapBefore)
+      : safeOffset;
+    const timelineEnd = timelineStart + timelineDuration;
+
+    items.push({
+      clip,
+      clipIndex: items.length,
+      sourceDuration,
+      maxSafeTime,
+      clipStart,
+      clipEnd,
+      clipDuration,
+      playbackRate,
+      timelineDuration,
+      effectiveCrossfadeIn,
+      effectiveGapBefore,
+      timelineStart,
+      timelineEnd,
+    });
+  }
+
+  const endTime = items.length > 0 ? items[items.length - 1].timelineEnd : safeOffset;
+  return {
+    items,
+    startOffset: safeOffset,
+    endTime,
+    sequenceDuration: Math.max(0, endTime - safeOffset),
+  };
+}
+
+function sampleLayoutItem(
+  item: SequenceClipLayoutItem,
+  localTimelineTime: number,
+  invertDirection: boolean,
+): SequenceClipSample {
+  const relSong = clamp(localTimelineTime - item.timelineStart, 0, item.timelineDuration);
+  const offsetInSource = relSong * item.playbackRate;
+  const effectiveDirection: VideoClipDirection = invertDirection
+    ? item.clip.direction === 'forward'
+      ? 'reverse'
+      : 'forward'
+    : item.clip.direction;
+
+  const sourceTime =
+    effectiveDirection === 'forward'
+      ? clamp(item.clipStart + offsetInSource, item.clipStart, item.clipEnd)
+      : clamp(item.clipEnd - offsetInSource, item.clipStart, item.clipEnd);
+
+  return {
+    clipId: item.clip.id,
+    clipIndex: item.clipIndex,
+    sourceId: item.clip.sourceId,
+    sourceTime,
+    direction: effectiveDirection,
+    playbackRate: item.playbackRate,
+  };
 }
 
 /**
- * Deterministically maps a song timestamp (seconds) onto the source video clip timestamp(s).
- * Shared by live preview, timeline scrubbing, and offline/realtime video export.
+ * Deterministically maps a song timestamp (seconds) onto one or two video clips
+ * inside the sequence (with optional tail looping/boomerang after the last clip).
+ * Shared identically by live preview, timeline scrubbing, and offline MP4 export.
  */
-export function resolveVideoPlaybackSample(
+export function resolveSequencePlaybackSample(
   songTime: number,
-  config: VideoBackgroundConfig,
-  videoDuration: number,
-): VideoPlaybackSample {
-  const bounds = resolveVideoBounds(videoDuration, config);
-  const { clipStart, clipEnd, clipDuration, playbackRate, effectiveCrossfade, period } = bounds;
-  const startOffset = Math.max(0, Number.isFinite(config.startOffset) ? config.startOffset : 0);
-  const elapsedOnSong = Math.max(0, songTime) - startOffset;
+  layout: VideoSequenceLayout,
+  tailRepeat: VideoTailRepeatMode,
+): SequencePlaybackSample | null {
+  const { items, startOffset, endTime, sequenceDuration } = layout;
+  if (items.length === 0) return null;
 
-  if (videoDuration <= 0 || elapsedOnSong < 0) {
+  const safeTime = Math.max(0, Number.isFinite(songTime) ? songTime : 0);
+
+  // Before startOffset -> freeze on opening frame of clip 0
+  if (safeTime < startOffset) {
+    const first = items[0];
+    const firstFrame = sampleLayoutItem(first, first.timelineStart, false);
     return {
-      primaryTime: clipStart,
-      secondaryTime: null,
+      primary: firstFrame,
+      secondary: null,
       blendAlpha: 0,
-      direction: 'hold',
-      isBeforeStart: elapsedOnSong < 0,
+      isBeforeStart: true,
       isEndedHold: false,
       cycleIndex: 0,
-      cycleLocalTime: 0,
-      bounds,
     };
   }
 
-  const mapped = elapsedOnSong * playbackRate;
+  let mappedTime = safeTime;
+  let cycleIndex = 0;
+  let invertDirection = false;
+  let isEndedHold = false;
 
-  if (config.loopMode === 'hold') {
-    if (mapped >= clipDuration) {
+  if (safeTime >= endTime && sequenceDuration > 0.05) {
+    if (tailRepeat === 'hold') {
+      mappedTime = endTime;
+      isEndedHold = true;
+    } else if (tailRepeat === 'loop') {
+      const elapsed = safeTime - startOffset;
+      cycleIndex = Math.floor(elapsed / sequenceDuration);
+      mappedTime = startOffset + (elapsed - cycleIndex * sequenceDuration);
+    } else {
+      // pingpong across the whole edited sequence
+      const elapsed = safeTime - startOffset;
+      const doubleSpan = sequenceDuration * 2;
+      cycleIndex = Math.floor(elapsed / doubleSpan);
+      const local = elapsed - cycleIndex * doubleSpan;
+      if (local <= sequenceDuration) {
+        mappedTime = startOffset + local;
+        invertDirection = false;
+      } else {
+        mappedTime = endTime - (local - sequenceDuration);
+        invertDirection = true;
+      }
+    }
+  }
+
+  // Locate active clip (check crossfade overlap zones from latest to earliest)
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (mappedTime < item.timelineStart) continue;
+
+    // Inside crossfade dissolve between clip (i-1) and clip (i)
+    if (
+      i > 0 &&
+      item.effectiveCrossfadeIn > 0.02 &&
+      mappedTime < item.timelineStart + item.effectiveCrossfadeIn
+    ) {
+      const prev = items[i - 1];
+      const alpha = smoothstep((mappedTime - item.timelineStart) / item.effectiveCrossfadeIn);
+      const outgoing = sampleLayoutItem(prev, mappedTime, invertDirection);
+      const incoming = sampleLayoutItem(item, mappedTime, invertDirection);
+      if (invertDirection) {
+        return {
+          primary: incoming,
+          secondary: outgoing,
+          blendAlpha: 1 - alpha,
+          isBeforeStart: false,
+          isEndedHold,
+          cycleIndex,
+        };
+      }
       return {
-        primaryTime: clipEnd,
-        secondaryTime: null,
+        primary: outgoing,
+        secondary: incoming,
+        blendAlpha: alpha,
+        isBeforeStart: false,
+        isEndedHold,
+        cycleIndex,
+      };
+    }
+
+    // If mappedTime sits inside a manual gap before clip (i+1), hold clip i's last frame cleanly
+    const isInGap = mappedTime > item.timelineEnd;
+    if (isInGap) {
+      return {
+        primary: sampleLayoutItem(item, item.timelineEnd, invertDirection),
+        secondary: null,
         blendAlpha: 0,
-        direction: 'hold',
         isBeforeStart: false,
         isEndedHold: true,
-        cycleIndex: 0,
-        cycleLocalTime: clipDuration,
-        bounds,
-      };
-    }
-
-    return {
-      primaryTime: clamp(clipStart + mapped, clipStart, clipEnd),
-      secondaryTime: null,
-      blendAlpha: 0,
-      direction: 'forward',
-      isBeforeStart: false,
-      isEndedHold: false,
-      cycleIndex: 0,
-      cycleLocalTime: mapped,
-      bounds,
-    };
-  }
-
-  if (config.loopMode === 'pingpong') {
-    const cycleIndex = Math.floor(mapped / period);
-    const local = mapped - cycleIndex * period;
-
-    if (local < clipDuration) {
-      return {
-        primaryTime: clamp(clipStart + local, clipStart, clipEnd),
-        secondaryTime: null,
-        blendAlpha: 0,
-        direction: 'forward',
-        isBeforeStart: false,
-        isEndedHold: false,
         cycleIndex,
-        cycleLocalTime: local,
-        bounds,
       };
     }
 
     return {
-      primaryTime: clamp(clipEnd - (local - clipDuration), clipStart, clipEnd),
-      secondaryTime: null,
+      primary: sampleLayoutItem(item, mappedTime, invertDirection),
+      secondary: null,
       blendAlpha: 0,
-      direction: 'reverse',
       isBeforeStart: false,
-      isEndedHold: false,
+      isEndedHold,
       cycleIndex,
-      cycleLocalTime: local,
-      bounds,
     };
   }
 
-  // Standard loop (with optional seamless constant-period A/B cross-dissolve)
-  const cycleIndex = Math.floor(mapped / period);
-  const local = mapped - cycleIndex * period;
-
-  if (effectiveCrossfade > 0 && cycleIndex > 0 && local < effectiveCrossfade) {
-    const outgoingTime = clamp(clipStart + period + local, clipStart, clipEnd);
-    const incomingTime = clamp(clipStart + local, clipStart, clipEnd);
-    return {
-      primaryTime: outgoingTime,
-      secondaryTime: incomingTime,
-      blendAlpha: smoothstep(local / effectiveCrossfade),
-      direction: 'forward',
-      isBeforeStart: false,
-      isEndedHold: false,
-      cycleIndex,
-      cycleLocalTime: local,
-      bounds,
-    };
-  }
-
+  const fallbackFirst = sampleLayoutItem(items[0], items[0].timelineStart, invertDirection);
   return {
-    primaryTime: clamp(clipStart + local, clipStart, clipEnd),
-    secondaryTime: null,
+    primary: fallbackFirst,
+    secondary: null,
     blendAlpha: 0,
-    direction: 'forward',
     isBeforeStart: false,
-    isEndedHold: false,
+    isEndedHold,
     cycleIndex,
-    cycleLocalTime: local,
-    bounds,
   };
 }
 
 /**
- * Computes human-friendly coverage stats explaining how the short clip spans the full song.
+ * Computes human-readable Persian coverage info comparing the video sequence length
+ * against the active song end time.
  */
-export function getVideoLoopStats(
-  audioDuration: number,
-  config: VideoBackgroundConfig,
-  videoDuration: number,
-): VideoLoopStats {
-  const bounds = resolveVideoBounds(videoDuration, config);
-  const effectiveDurationOnSong = bounds.clipDuration / bounds.playbackRate;
-  const startOffset = Math.max(0, Number.isFinite(config.startOffset) ? config.startOffset : 0);
-  const remainingSong = Math.max(0, audioDuration - startOffset);
+export function getSequenceCoverageStats(
+  layout: VideoSequenceLayout,
+  targetEndTime: number,
+  tailRepeat: VideoTailRepeatMode,
+): SequenceCoverageStats {
+  const safeTarget = Math.max(0, Number.isFinite(targetEndTime) ? targetEndTime : 0);
+  const shortfallSec = Math.max(0, safeTarget - layout.endTime);
+  const isCovered = layout.items.length > 0 && shortfallSec <= 0.12;
 
-  if (remainingSong <= 0 || effectiveDurationOnSong <= 0) {
-    return {
-      clipDuration: bounds.clipDuration,
-      effectiveDurationOnSong,
-      repeatCount: 1,
-      summaryLabel: `${effectiveDurationOnSong.toFixed(1)}s clip`,
-    };
-  }
-
-  if (config.loopMode === 'hold') {
-    const holdsTail = remainingSong > effectiveDurationOnSong + 0.05;
-    return {
-      clipDuration: bounds.clipDuration,
-      effectiveDurationOnSong,
-      repeatCount: 1,
-      summaryLabel: holdsTail
-        ? `Plays ${effectiveDurationOnSong.toFixed(1)}s, then holds last frame`
-        : `Plays once (${effectiveDurationOnSong.toFixed(1)}s)`,
-    };
-  }
-
-  const effectivePeriodOnSong = bounds.period / bounds.playbackRate;
-  const repeatCount = Math.max(1, Math.ceil(remainingSong / Math.max(0.05, effectivePeriodOnSong)));
-  if (config.loopMode === 'pingpong') {
-    return {
-      clipDuration: bounds.clipDuration,
-      effectiveDurationOnSong,
-      repeatCount,
-      summaryLabel:
-        repeatCount > 1
-          ? `Boomerangs ~${repeatCount}× across song`
-          : `1 boomerang cycle covers song`,
-    };
+  let summaryLabel = 'بدون ویدیو';
+  if (layout.items.length > 0) {
+    if (isCovered) {
+      summaryLabel = `پوشش کامل (${layout.items.length} کلیپ)`;
+    } else if (tailRepeat === 'loop') {
+      summaryLabel = `تکرار خودکار تا پایان آهنگ (${layout.items.length} کلیپ)`;
+    } else if (tailRepeat === 'pingpong') {
+      summaryLabel = `بومرنگ خودکار تا پایان آهنگ (${layout.items.length} کلیپ)`;
+    } else {
+      summaryLabel = `${shortfallSec.toFixed(1)} ثانیه کوتاه‌تر از آهنگ`;
+    }
   }
 
   return {
-    clipDuration: bounds.clipDuration,
-    effectiveDurationOnSong,
-    repeatCount,
-    summaryLabel:
-      repeatCount > 1 ? `Loops ~${repeatCount}× across song` : `1 loop covers full song`,
+    totalVideoDuration: layout.sequenceDuration,
+    coveredEndTime: layout.endTime,
+    targetEndTime: safeTarget,
+    shortfallSec,
+    clipCount: layout.items.length,
+    isCovered,
+    summaryLabel,
+  };
+}
+
+/**
+ * Moves a clip cleanly to a target index in the sequence while resetting stale crossfade on clip 0.
+ */
+export function reorderVideoClip(
+  clips: VideoClipSegment[],
+  clipId: string,
+  targetIndex: number,
+): VideoClipSegment[] {
+  const fromIdx = clips.findIndex((c) => c.id === clipId);
+  if (fromIdx === -1) return clips;
+  const clampedTarget = clamp(targetIndex, 0, clips.length - 1);
+  if (clampedTarget === fromIdx) return clips;
+
+  const next = [...clips];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(clampedTarget, 0, { ...moved, gapBefore: 0 });
+  if (next[0]) {
+    next[0] = { ...next[0], crossfadeIn: 0, gapBefore: 0 };
+  }
+  return next;
+}
+
+/**
+ * Splits a clip cleanly at a given timeline timestamp while preserving playback continuity
+ * for both forward and reverse clips.
+ */
+export function splitClipAtTimelineTime(
+  clips: VideoClipSegment[],
+  layout: VideoSequenceLayout,
+  timelineTime: number,
+): { clips: VideoClipSegment[]; newSelectedId: string } | null {
+  const targetItem = layout.items.find(
+    (item) =>
+      timelineTime > item.timelineStart + 0.2 && timelineTime < item.timelineEnd - 0.2,
+  );
+  if (!targetItem) return null;
+
+  const { clip, clipStart, clipEnd, playbackRate, timelineStart } = targetItem;
+  const splitSourceDelta = (timelineTime - timelineStart) * playbackRate;
+
+  const splitPoint =
+    clip.direction === 'forward'
+      ? clamp(clipStart + splitSourceDelta, clipStart + MIN_VIDEO_CLIP_SECONDS, clipEnd - MIN_VIDEO_CLIP_SECONDS)
+      : clamp(clipEnd - splitSourceDelta, clipStart + MIN_VIDEO_CLIP_SECONDS, clipEnd - MIN_VIDEO_CLIP_SECONDS);
+
+  if (splitPoint <= clipStart + 0.1 || splitPoint >= clipEnd - 0.1) {
+    return null;
+  }
+
+  const firstHalf: VideoClipSegment =
+    clip.direction === 'forward'
+      ? {
+          ...clip,
+          trimStart: Number(clipStart.toFixed(2)),
+          trimEnd: Number(splitPoint.toFixed(2)),
+        }
+      : {
+          ...clip,
+          trimStart: Number(splitPoint.toFixed(2)),
+          trimEnd: Number(clipEnd.toFixed(2)),
+        };
+
+  const secondId = createVideoClipId('clip');
+  const secondHalf: VideoClipSegment =
+    clip.direction === 'forward'
+      ? {
+          ...clip,
+          id: secondId,
+          trimStart: Number(splitPoint.toFixed(2)),
+          trimEnd: Number(clipEnd.toFixed(2)),
+          crossfadeIn: 0,
+        }
+      : {
+          ...clip,
+          id: secondId,
+          trimStart: Number(clipStart.toFixed(2)),
+          trimEnd: Number(splitPoint.toFixed(2)),
+          crossfadeIn: 0,
+        };
+
+  const idx = clips.findIndex((c) => c.id === clip.id);
+  if (idx === -1) return null;
+
+  const next = [...clips.slice(0, idx), firstHalf, secondHalf, ...clips.slice(idx + 1)];
+  return { clips: next, newSelectedId: secondId };
+}
+
+/**
+ * Duplicates the current clip sequence to fill up to targetEndTime on the song timeline.
+ * Optionally alternates forward/reverse (boomerang) and trims the last copy to end precisely.
+ */
+export function buildAutoFilledClips(
+  existingClips: VideoClipSegment[],
+  startOffset: number,
+  targetEndTime: number,
+  sourceDurations: Record<string, number>,
+  options: { boomerang: boolean; crossfade: number },
+): { clips: VideoClipSegment[]; usedTailFallback: boolean } {
+  const layout = layoutVideoSequence(existingClips, startOffset, sourceDurations);
+  if (layout.items.length === 0 || targetEndTime <= layout.endTime + 0.1) {
+    return { clips: existingClips, usedTailFallback: false };
+  }
+
+  const template = layout.items;
+  const result: VideoClipSegment[] = [...existingClips];
+  let cursorEnd = layout.endTime;
+  let step = 0;
+
+  while (cursorEnd < targetEndTime - 0.1 && result.length < MAX_AUTO_FILL_CLIPS) {
+    const templateItem = template[step % template.length];
+    const passNumber = Math.floor(step / template.length) + 1;
+    const shouldReverse = options.boomerang ? passNumber % 2 === 1 : false;
+    const nextDir: VideoClipDirection = shouldReverse
+      ? templateItem.clip.direction === 'forward'
+        ? 'reverse'
+        : 'forward'
+      : templateItem.clip.direction;
+
+    const maxFade = getMaxCrossfadeBetween(
+      templateItem.timelineDuration,
+      templateItem.timelineDuration,
+    );
+    const fade = options.boomerang ? 0 : Math.min(options.crossfade, maxFade);
+    const effectiveStart = Math.max(startOffset, cursorEnd - fade);
+    const remainingSong = targetEndTime - effectiveStart;
+    const fullDur = templateItem.timelineDuration;
+
+    let nextTrimStart = templateItem.clipStart;
+    let nextTrimEnd = templateItem.clipEnd;
+
+    if (remainingSong < fullDur - 0.05 && remainingSong >= MIN_VIDEO_CLIP_SECONDS / templateItem.playbackRate) {
+      const neededSource = remainingSong * templateItem.playbackRate;
+      if (nextDir === 'forward') {
+        nextTrimEnd = Math.min(templateItem.clipEnd, templateItem.clipStart + neededSource);
+      } else {
+        nextTrimStart = Math.max(templateItem.clipStart, templateItem.clipEnd - neededSource);
+      }
+    }
+
+    const addedDur = Math.max(0.05, (nextTrimEnd - nextTrimStart) / templateItem.playbackRate);
+    result.push({
+      ...templateItem.clip,
+      id: createVideoClipId('clip'),
+      trimStart: Number(nextTrimStart.toFixed(2)),
+      trimEnd: Number(nextTrimEnd.toFixed(2)),
+      direction: nextDir,
+      crossfadeIn: Number(fade.toFixed(2)),
+    });
+
+    cursorEnd = effectiveStart + addedDur;
+    step += 1;
+  }
+
+  return {
+    clips: result,
+    usedTailFallback: cursorEnd < targetEndTime - 0.25,
   };
 }
 
@@ -357,7 +598,7 @@ export function seekVideoElement(
 /**
  * Waits until an HTMLVideoElement has decoded its first frame (readyState >= 2).
  */
-export function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4000): Promise<void> {
+export function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4500): Promise<void> {
   if (video.readyState >= 2 && video.videoWidth > 0) {
     return Promise.resolve();
   }
@@ -371,7 +612,7 @@ export function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4000): Pr
       if (video.readyState >= 1) {
         resolve();
       } else {
-        reject(new Error('Timed out while loading the background video.'));
+        reject(new Error('زمان بارگذاری ویدیو به پایان رسید.'));
       }
     }, timeoutMs);
 
@@ -394,9 +635,7 @@ export function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4000): Pr
       settled = true;
       cleanup();
       reject(
-        new Error(
-          "This video format or codec isn't supported by your browser. Try MP4 (H.264) or WebM.",
-        ),
+        new Error('این فرمت یا کدک ویدیو در مرورگر پشتیبانی نمی‌شود. لطفاً MP4 (H.264) یا WebM امتحان کنید.'),
       );
     };
 

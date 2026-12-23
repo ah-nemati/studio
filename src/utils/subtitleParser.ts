@@ -1,6 +1,33 @@
-import type { ParsedSubtitles, SubtitleCue, SubtitleFormat } from '../types/studio';
+import type {
+  ParsedSubtitles,
+  SubtitleCue,
+  SubtitleFormat,
+  TextDirection,
+} from '../types/studio';
 
 const RTL_MARK = '\u200F';
+const RTL_SCRIPT_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+/**
+ * Returns true if the string contains Persian/Arabic characters.
+ */
+export function hasPersianScript(text: string): boolean {
+  return RTL_SCRIPT_REGEX.test(text);
+}
+
+/**
+ * Resolves effective text direction for rendering on Canvas and inputs.
+ */
+export function resolveTextDirection(
+  text: string,
+  preference: TextDirection = 'auto',
+  fallbackRTL = false,
+): boolean {
+  if (preference === 'rtl') return true;
+  if (preference === 'ltr') return false;
+  if (!text.trim()) return fallbackRTL;
+  return hasPersianScript(text);
+}
 
 /**
  * Prepends Unicode Right-to-Left Mark (RLM) to every line of Persian/RTL text
@@ -34,6 +61,21 @@ export function formatTimeDisplay(seconds: number, includeTenths = false): strin
 }
 
 /**
+ * Formats seconds as SRT timestamp: HH:MM:SS,mmm
+ */
+export function formatSrtTimestamp(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const secs = totalSec % 60;
+  const totalMins = Math.floor(totalSec / 60);
+  const mins = totalMins % 60;
+  const hours = Math.floor(totalMins / 60);
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+/**
  * Formats duration in milliseconds as human-readable mm:ss.
  */
 export function formatDurationMs(ms: number | null): string {
@@ -42,9 +84,59 @@ export function formatDurationMs(ms: number | null): string {
 }
 
 /**
- * Parses SRT / WebVTT timestamp strings:
- *   HH:MM:SS,mmm | HH:MM:SS.mmm | MM:SS.mmm | MM:SS,mmm
+ * Serializes an ordered list of SubtitleCue items back into standard SRT text.
  */
+export function serializeCuesToSrt(cues: SubtitleCue[]): string {
+  if (cues.length === 0) return '';
+  const sorted = [...cues].sort((a, b) => a.startTime - b.startTime || a.endTime - b.endTime);
+  return sorted
+    .map(
+      (cue, idx) =>
+        `${idx + 1}\n${formatSrtTimestamp(cue.startTime)} --> ${formatSrtTimestamp(
+          Math.max(cue.startTime + 0.1, cue.endTime),
+        )}\n${cue.text.trim()}`,
+    )
+    .join('\n\n');
+}
+
+/**
+ * Distributes plain multi-line lyrics evenly across [rangeStart, rangeEnd] so users without
+ * SRT files can paste normal lyrics and get instant timed subtitles in one click.
+ */
+export function generateCuesFromPlainLines(
+  plainText: string,
+  rangeStart: number,
+  rangeEnd: number,
+): SubtitleCue[] {
+  const lines = plainText
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  if (lines.length === 0) return [];
+
+  const safeStart = Math.max(0, Number.isFinite(rangeStart) ? rangeStart : 0);
+  const minEnd = safeStart + lines.length * 1.5;
+  const safeEnd = Number.isFinite(rangeEnd) && rangeEnd > safeStart + 1 ? rangeEnd : minEnd;
+  const totalSpan = Math.max(lines.length * 0.8, safeEnd - safeStart);
+  const slotDuration = totalSpan / lines.length;
+  const gap = Math.min(0.25, slotDuration * 0.08);
+
+  return lines.map((text, idx) => {
+    const startTime = Number((safeStart + idx * slotDuration).toFixed(2));
+    const endTime = Number(Math.max(startTime + 0.4, safeStart + (idx + 1) * slotDuration - gap).toFixed(2));
+    return {
+      id: `auto-${Date.now()}-${idx}`,
+      index: idx + 1,
+      startTime,
+      endTime,
+      text,
+    };
+  });
+}
+
 function parseSrtVttTimestamp(raw: string): number | null {
   const cleaned = raw.trim().split(/\s+/)[0];
   const match = cleaned.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?$/);
@@ -68,10 +160,6 @@ function parseSrtVttTimestamp(raw: string): number | null {
   return hours * 3600 + minutes * 60 + seconds + milliseconds / 1000;
 }
 
-/**
- * Parses LRC timestamp inner text:
- *   mm:ss.xx | mm:ss.xxx | mm:ss | hh:mm:ss.xx
- */
 function parseLrcTimestamp(raw: string): number | null {
   const match = raw.trim().match(/^(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?$/);
   if (!match) return null;
@@ -80,7 +168,6 @@ function parseLrcTimestamp(raw: string): number | null {
   const minutes = Number(match[2]);
   const seconds = Number(match[3]);
   const fracRaw = match[4] ?? '0';
-  // 2 digits in LRC are centiseconds (.50 => 500ms); 3 digits are milliseconds (.050 => 50ms)
   const milliseconds =
     fracRaw.length === 1
       ? Number(fracRaw) * 100
@@ -91,9 +178,6 @@ function parseLrcTimestamp(raw: string): number | null {
   return hours * 3600 + minutes * 60 + seconds + milliseconds / 1000;
 }
 
-/**
- * Strips inline WebVTT/SRT styling tags like <i>, <b>, <c.color>, <00:01.200>.
- */
 function sanitizeCueText(text: string): string {
   return text
     .replace(/<\/?[^>]+>/g, '')
@@ -126,7 +210,6 @@ function detectFormat(normalized: string, fileNameHint?: string): SubtitleFormat
 function parseSrtOrVtt(normalized: string, format: 'srt' | 'vtt'): ParsedSubtitles {
   const warnings: string[] = [];
   const cues: SubtitleCue[] = [];
-
   const blocks = normalized.split(/\n{2,}/);
 
   for (const rawBlock of blocks) {
@@ -153,7 +236,7 @@ function parseSrtOrVtt(normalized: string, format: 'srt' | 'vtt'): ParsedSubtitl
     const timingLine = lines[timingLineIdx];
     const [rawStart, rawEndPart] = timingLine.split('-->');
     if (!rawStart || !rawEndPart) {
-      warnings.push(`Skipped malformed timestamp line: "${timingLine}"`);
+      warnings.push(`یک خط زمان‌بندی نامعتبر رد شد: "${timingLine}"`);
       continue;
     }
 
@@ -161,12 +244,12 @@ function parseSrtOrVtt(normalized: string, format: 'srt' | 'vtt'): ParsedSubtitl
     const endTime = parseSrtVttTimestamp(rawEndPart);
 
     if (startTime === null || endTime === null) {
-      warnings.push(`Could not parse timestamp: "${timingLine}"`);
+      warnings.push(`زمان‌بندی قابل خواندن نیست: "${timingLine}"`);
       continue;
     }
 
     if (endTime <= startTime) {
-      warnings.push(`Skipped cue where end <= start at ${formatTimeDisplay(startTime, true)}`);
+      warnings.push(`خط با پایان کمتر از شروع در ${formatTimeDisplay(startTime, true)} رد شد`);
       continue;
     }
 
@@ -199,7 +282,6 @@ function parseLrc(normalized: string, fallbackDuration?: number): ParsedSubtitle
   const warnings: string[] = [];
   let offsetSeconds = 0;
   const entries: LrcEntry[] = [];
-
   const lines = normalized.split('\n');
   const timestampRegex = /\[((?:\d{1,2}:)?\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g;
 
@@ -223,11 +305,8 @@ function parseLrc(normalized: string, fallbackDuration?: number): ParsedSubtitle
       }
     }
 
-    if (timestamps.length === 0) {
-      continue;
-    }
+    if (timestamps.length === 0) continue;
 
-    // Remove all [mm:ss.xx] tags and enhanced LRC inline <mm:ss.xx> tags
     const text = line
       .replace(timestampRegex, '')
       .replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '')
@@ -248,14 +327,12 @@ function parseLrc(normalized: string, fallbackDuration?: number): ParsedSubtitle
 
   for (let i = 0; i < entries.length; i++) {
     const current = entries[i];
-    // Empty timestamped entries in LRC explicitly close the previous cue (creating a silent gap)
     if (!current.text) continue;
 
     const next = entries[i + 1];
     let endTime: number;
 
     if (next && next.time > current.time) {
-      // Leave a 1ms guard if consecutive non-empty cues abut, or exact end for explicit gap marker
       endTime = next.text ? Math.max(current.time + 0.05, next.time - 0.001) : next.time;
     } else if (fallbackDuration && fallbackDuration > current.time) {
       endTime = Math.min(fallbackDuration, current.time + DEFAULT_FINAL_CUE_DURATION);
@@ -264,7 +341,7 @@ function parseLrc(normalized: string, fallbackDuration?: number): ParsedSubtitle
     }
 
     if (endTime <= current.time) {
-      warnings.push(`Adjusted zero-length LRC cue at ${formatTimeDisplay(current.time, true)}`);
+      warnings.push(`مدت خط LRC در ${formatTimeDisplay(current.time, true)} اصلاح شد`);
       endTime = current.time + 1;
     }
 
@@ -280,9 +357,6 @@ function parseLrc(normalized: string, fallbackDuration?: number): ParsedSubtitle
   return { cues, format: 'lrc', warnings };
 }
 
-/**
- * Parses timed subtitles from raw text in .srt, .vtt, or .lrc format.
- */
 export function parseSubtitles(
   rawText: string,
   fileNameHint?: string,
@@ -305,18 +379,13 @@ export function parseSubtitles(
   return {
     cues: [],
     format: 'unknown',
-    warnings: ['Unrecognized subtitle format. Paste valid SRT, WebVTT, or LRC timestamps.'],
+    warnings: ['فرمت زمان‌بندی شناخته نشد. فایل SRT / VTT / LRC وارد کنید یا از تب «ساده» متن را بسازید.'],
   };
 }
 
-/**
- * Strict timestamp lookup: returns a cue ONLY when currentTime >= cue.startTime && currentTime <= cue.endTime.
- * Returns null during silent gaps so no empty box is ever drawn.
- */
 export function getActiveCue(cues: SubtitleCue[], currentTime: number): SubtitleCue | null {
   if (!cues.length || !Number.isFinite(currentTime)) return null;
 
-  // Iterate backward so if two cues touch or overlap, the latest started cue wins cleanly
   for (let i = cues.length - 1; i >= 0; i--) {
     const cue = cues[i];
     if (currentTime >= cue.startTime && currentTime <= cue.endTime) {
@@ -326,11 +395,8 @@ export function getActiveCue(cues: SubtitleCue[], currentTime: number): Subtitle
   return null;
 }
 
-/**
- * Computes smooth 150ms fade-in and fade-out opacity (0..1) for an active cue.
- */
 export function getCueFadeOpacity(
-  cue: SubtitleCue,
+  cue: { startTime: number; endTime: number },
   currentTime: number,
   fadeDurationSec = 0.15,
 ): number {
@@ -353,6 +419,5 @@ export function getCueFadeOpacity(
   }
 
   const clamped = Math.max(0, Math.min(1, linear));
-  // Smoothstep easing for silky opacity transition
   return clamped * clamped * (3 - 2 * clamped);
 }

@@ -6,12 +6,14 @@ import type {
   BoxBounds,
   BoxPosition,
   SubtitleCue,
-  TrackKey,
+  TextDirection,
+  TextOverlay,
   TrackPositions,
   TrackStyle,
 } from '../types/studio';
 import { ASPECT_RATIOS } from '../types/studio';
 import { renderStudioFrame, type BackgroundVideoFrame } from '../utils/canvasRenderer';
+import { ensureFontsLoadedForStyles } from '../utils/fontLoader';
 import { getActiveCue } from '../utils/subtitleParser';
 
 interface PreviewCanvasProps {
@@ -30,9 +32,13 @@ interface PreviewCanvasProps {
   translationCues: SubtitleCue[];
   originalStyle: TrackStyle;
   translationStyle: TrackStyle;
+  originalDirection: TextDirection;
+  translationDirection: TextDirection;
+  textOverlays: TextOverlay[];
   positions: TrackPositions;
   getFrequencyData: () => Uint8Array | null;
-  onPositionChange: (track: TrackKey, position: BoxPosition) => void;
+  onPositionChange: (targetId: string, position: BoxPosition) => void;
+  onSelectOverlay?: (overlayId: string) => void;
   onResetPositions: () => void;
 }
 
@@ -41,12 +47,13 @@ const CENTER_SNAP_THRESHOLD = 0.016;
 function hitTestBounds(
   canvasX: number,
   canvasY: number,
-  bounds: Partial<Record<TrackKey, BoxBounds>>,
-): TrackKey | null {
+  bounds: Record<string, BoxBounds>,
+): string | null {
   const padding = 10;
-  const order: TrackKey[] = ['translation', 'original'];
-  for (const track of order) {
-    const b = bounds[track];
+  // Hit-test topmost layers first (custom overlays -> translation -> original)
+  const keys = Object.keys(bounds).reverse();
+  for (const key of keys) {
+    const b = bounds[key];
     if (!b) continue;
     if (
       canvasX >= b.x - padding &&
@@ -54,7 +61,7 @@ function hitTestBounds(
       canvasY >= b.y - padding &&
       canvasY <= b.y + b.height + padding
     ) {
-      return track;
+      return key;
     }
   }
   return null;
@@ -76,37 +83,63 @@ export function PreviewCanvas({
   translationCues,
   originalStyle,
   translationStyle,
+  originalDirection,
+  translationDirection,
+  textOverlays,
   positions,
   getFrequencyData,
   onPositionChange,
+  onSelectOverlay,
   onResetPositions,
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const boundsRef = useRef<Partial<Record<TrackKey, BoxBounds>>>({});
+  const boundsRef = useRef<Record<string, BoxBounds>>({});
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
   const [displaySize, setDisplaySize] = useState<{ width: number; height: number }>({
     width: 720,
     height: 405,
   });
-  const [hoveredTrack, setHoveredTrack] = useState<TrackKey | null>(null);
-  const [draggingTrack, setDraggingTrack] = useState<TrackKey | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showCenterSnapGuide, setShowCenterSnapGuide] = useState(false);
   const [fontsLoadedTick, setFontsLoadedTick] = useState(0);
 
   const dims = ASPECT_RATIOS[aspectRatio];
 
+  const overlayFontsKey = textOverlays
+    .map((o) => `${o.style.fontFamily}-${o.style.fontWeight}-${o.style.italic ? 'i' : 'n'}`)
+    .join('|');
+
   useEffect(() => {
     let active = true;
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => {
-        if (active) setFontsLoadedTick((t) => t + 1);
-      });
+    const bump = () => {
+      if (active) setFontsLoadedTick((t) => t + 1);
+    };
+    const stylesToLoad = [
+      originalStyle,
+      translationStyle,
+      ...textOverlays.map((o) => o.style),
+    ];
+    void ensureFontsLoadedForStyles(stylesToLoad).then(bump);
+    if (typeof document !== 'undefined' && document.fonts) {
+      document.fonts.addEventListener('loadingdone', bump);
     }
     return () => {
       active = false;
+      if (typeof document !== 'undefined' && document.fonts) {
+        document.fonts.removeEventListener('loadingdone', bump);
+      }
     };
-  }, [originalStyle.fontFamily, translationStyle.fontFamily]);
+  }, [
+    originalStyle.fontFamily,
+    originalStyle.fontWeight,
+    originalStyle.italic,
+    translationStyle.fontFamily,
+    translationStyle.fontWeight,
+    translationStyle.italic,
+    overlayFontsKey,
+  ]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -114,9 +147,9 @@ export function PreviewCanvas({
 
     const computeFit = () => {
       const rect = stage.getBoundingClientRect();
-      const pad = 32;
-      const availW = Math.max(200, rect.width - pad);
-      const availH = Math.max(200, rect.height - pad);
+      const pad = 24;
+      const availW = Math.max(180, rect.width - pad);
+      const availH = Math.max(160, rect.height - pad);
       const ratio = dims.width / dims.height;
 
       let fitW = availW;
@@ -128,8 +161,8 @@ export function PreviewCanvas({
       }
 
       setDisplaySize({
-        width: Math.max(160, Math.floor(fitW)),
-        height: Math.max(160, Math.floor(fitH)),
+        width: Math.max(140, Math.floor(fitW)),
+        height: Math.max(140, Math.floor(fitH)),
       });
     };
 
@@ -166,11 +199,14 @@ export function PreviewCanvas({
       translationCues,
       originalStyle,
       translationStyle,
+      originalDirection,
+      translationDirection,
+      textOverlays,
       positions,
       frequencyData: freqData,
       interactive: {
-        hoveredTrack,
-        draggingTrack,
+        hoveredId,
+        draggingId,
         showCenterSnapGuide,
       },
     });
@@ -190,9 +226,12 @@ export function PreviewCanvas({
     translationCues,
     originalStyle,
     translationStyle,
+    originalDirection,
+    translationDirection,
+    textOverlays,
     positions,
-    hoveredTrack,
-    draggingTrack,
+    hoveredId,
+    draggingId,
     showCenterSnapGuide,
     getFrequencyData,
   ]);
@@ -238,16 +277,26 @@ export function PreviewCanvas({
       dx: x - box.centerX,
       dy: y - box.centerY,
     };
-    setDraggingTrack(hit);
-    setHoveredTrack(hit);
-    setShowCenterSnapGuide(Math.abs(positions[hit].x - 0.5) <= CENTER_SNAP_THRESHOLD);
+    setDraggingId(hit);
+    setHoveredId(hit);
+    if (hit !== 'original' && hit !== 'translation') {
+      onSelectOverlay?.(hit);
+    }
+
+    const posX =
+      hit === 'original'
+        ? positions.original.x
+        : hit === 'translation'
+          ? positions.translation.x
+          : textOverlays.find((o) => o.id === hit)?.position.x ?? 0.5;
+    setShowCenterSnapGuide(Math.abs(posX - 0.5) <= CENTER_SNAP_THRESHOLD);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (isExporting) return;
     const { x, y } = toCanvasCoords(event);
 
-    if (draggingTrack) {
+    if (draggingId) {
       const targetCenterX = x - dragOffsetRef.current.dx;
       const targetCenterY = y - dragOffsetRef.current.dy;
 
@@ -261,53 +310,59 @@ export function PreviewCanvas({
         setShowCenterSnapGuide(false);
       }
 
-      onPositionChange(draggingTrack, { x: normX, y: normY });
+      onPositionChange(draggingId, { x: normX, y: normY });
       return;
     }
 
     const hit = hitTestBounds(x, y, boundsRef.current);
-    if (hit !== hoveredTrack) {
-      setHoveredTrack(hit);
+    if (hit !== hoveredId) {
+      setHoveredId(hit);
     }
   };
 
   const endDrag = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (draggingTrack) {
+    if (draggingId) {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
-      setDraggingTrack(null);
+      setDraggingId(null);
       setShowCenterSnapGuide(false);
     }
   };
 
   const activeOrig = getActiveCue(originalCues, currentTime);
   const activeTrans = getActiveCue(translationCues, currentTime);
-  const inSilentGap = !activeOrig && !activeTrans;
+  const hasVisibleOverlay = textOverlays.some(
+    (o) =>
+      o.visible &&
+      o.text.trim() &&
+      (o.alwaysVisible || (currentTime >= o.startTime && currentTime <= o.endTime)),
+  );
+  const inSilentGap = !activeOrig && !activeTrans && !hasVisibleOverlay;
 
   const cursorClass = isExporting
     ? 'cursor-wait'
-    : draggingTrack
+    : draggingId
       ? 'cursor-grabbing'
-      : hoveredTrack
+      : hoveredId
         ? 'cursor-grab'
         : 'cursor-default';
 
   return (
     <section
-      aria-label="Live video preview canvas"
-      className="flex min-h-0 flex-1 flex-col bg-[radial-gradient(ellipse_at_center,_rgba(30,34,54,0.38)_0%,_rgba(9,10,14,1)_72%)]"
+      aria-label="پیش‌نمایش زنده ویدیو"
+      className="flex min-h-0 flex-1 flex-col bg-[radial-gradient(ellipse_at_center,_rgba(30,34,54,0.4)_0%,_rgba(9,10,14,1)_72%)]"
     >
-      {/* Minimal Calm Stage Subbar */}
-      <div className="flex items-center justify-between gap-2 px-5 pt-3.5 pb-1 text-xs">
-        <div className="flex items-center gap-2.5 text-zinc-400">
-          <span className="font-mono text-[11px] text-zinc-500">
+      {/* Calm Stage Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-2.5 pb-1 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-zinc-400">
+          <span dir="ltr" className="font-latin-mono inline-block text-[11px] text-zinc-500">
             {dims.width} × {dims.height}
           </span>
           {videoBadgeLabel && (
             <>
               <span className="text-zinc-700">•</span>
-              <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+              <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300">
                 {videoBadgeLabel}
               </span>
             </>
@@ -316,14 +371,14 @@ export function PreviewCanvas({
           {showCenterSnapGuide ? (
             <span className="inline-flex items-center gap-1 font-medium text-sky-400">
               <Crosshair className="h-3.5 w-3.5" />
-              Snapped to center
+              وسط تصویر قفل شد
             </span>
           ) : inSilentGap && !isExporting ? (
-            <span className="text-zinc-500">Silent gap — lyrics hidden</span>
+            <span className="text-zinc-500">لحظه بی‌متن — زیرنویس پنهان</span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-zinc-400">
               <Move className="h-3.5 w-3.5 text-zinc-500" />
-              Drag text directly on preview
+              متن‌ها را مستقیم روی تصویر بکشید و جابجا کنید
             </span>
           )}
         </div>
@@ -335,14 +390,14 @@ export function PreviewCanvas({
           className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Reset Positions
+          بازنشانی چیدمان
         </button>
       </div>
 
-      {/* Hero Video Stage */}
+      {/* Hero Stage */}
       <div
         ref={stageRef}
-        className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-hidden p-4"
+        className="relative flex min-h-[220px] flex-1 items-center justify-center overflow-hidden p-3"
       >
         <div
           className="relative overflow-hidden rounded-2xl bg-black shadow-[0_24px_80px_-12px_rgba(0,0,0,0.85)] ring-1 ring-white/10 transition-[width,height] duration-200 ease-out"
@@ -360,15 +415,15 @@ export function PreviewCanvas({
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
             onPointerLeave={() => {
-              if (!draggingTrack) setHoveredTrack(null);
+              if (!draggingId) setHoveredId(null);
             }}
             className={`block h-full w-full touch-none ${cursorClass}`}
           />
 
           {isExporting && (
-            <div className="pointer-events-none absolute top-3.5 left-3.5 inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-rose-300 backdrop-blur-sm">
+            <div className="pointer-events-none absolute top-3.5 right-3.5 inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-rose-300 backdrop-blur-sm">
               <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
-              {exportBadgeLabel || 'REC • 30 FPS'}
+              <span className="font-latin-mono">{exportBadgeLabel || 'REC • 30 FPS'}</span>
             </div>
           )}
         </div>

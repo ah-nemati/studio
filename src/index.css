@@ -13,9 +13,10 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Vazirmatn', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   background-color: #090a0e;
   color: #f4f4f5;
+  line-height: 1.5;
 }
 
 ::selection {
@@ -26,17 +27,13 @@ body,
 /* Accessible dark-mode scrollbars with >=3:1 thumb/track contrast */
 .studio-scroll {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  scrollbar-width: auto;
+  scrollbar-width: thin;
 }
 
 @supports not (scrollbar-color: auto) {
-  .studio-scroll {
-    scrollbar-width: auto;
-  }
-
   .studio-scroll::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
   }
 
   .studio-scroll::-webkit-scrollbar-track {
@@ -50,12 +47,13 @@ body,
   }
 }
 
-/* Minimalist studio range sliders */
+/* Minimalist studio range sliders (separate vendor pseudo-element blocks) */
 input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
+  margin: 0;
 }
 
 input[type='range'].studio-slider:focus-visible {
@@ -67,7 +65,7 @@ input[type='range'].studio-slider:focus-visible {
 input[type='range'].studio-slider::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.16);
 }
 
 input[type='range'].studio-slider::-webkit-slider-thumb {
@@ -75,7 +73,7 @@ input[type='range'].studio-slider::-webkit-slider-thumb {
   appearance: none;
   width: 14px;
   height: 14px;
-  margin-top: -4.5px;
+  margin-block-start: -4.5px;
   border-radius: 9999px;
   background: #f8fafc;
   border: 2px solid #090a0e;
@@ -91,7 +89,7 @@ input[type='range'].studio-slider:hover::-webkit-slider-thumb {
 input[type='range'].studio-slider::-moz-range-track {
   height: 5px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.16);
 }
 
 input[type='range'].studio-slider::-moz-range-thumb {
@@ -118,17 +116,17 @@ details.studio-accordion > summary .accordion-chevron {
 }
 
 details.studio-accordion[open] > summary .accordion-chevron {
-  transform: rotate(90deg);
+  transform: rotate(-90deg);
 }
 
 details.studio-accordion::details-content {
   interpolate-size: allow-keywords;
-  overflow: clip;
-  contain: layout;
 }
 
 details.studio-accordion:not([open])::details-content {
   block-size: 0;
+  overflow: clip;
+  contain: layout;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -144,7 +142,7 @@ dialog.studio-dialog {
   padding: 0;
   border: none;
   background: transparent;
-  max-width: min(92vw, 500px);
+  max-width: min(92vw, 520px);
   width: 100%;
   color: #f4f4f5;
 }
@@ -156,10 +154,16 @@ dialog.studio-dialog:modal {
 dialog.studio-dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgba(3, 5, 12, 0.8);
+  background: rgba(3, 5, 12, 0.82);
   backdrop-filter: blur(8px);
 }
 
 .font-persian {
   font-family: 'Vazirmatn', Tahoma, sans-serif;
+}
+
+.font-latin-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  direction: ltr;
+  unicode-bidi: isolate;
 }

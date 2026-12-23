@@ -2,14 +2,17 @@ import type {
   BackgroundConfig,
   BoxBounds,
   SubtitleCue,
-  TrackKey,
+  TextDirection,
+  TextOverlay,
   TrackPositions,
   TrackStyle,
 } from '../types/studio';
+import { getFontMeta, getSafeFontWeight } from '../types/studio';
 import {
   enforcePersianRTL,
   getActiveCue,
   getCueFadeOpacity,
+  resolveTextDirection,
 } from './subtitleParser';
 
 export interface BackgroundVideoFrame {
@@ -35,18 +38,21 @@ export interface RenderFrameParams {
   translationCues: SubtitleCue[];
   originalStyle: TrackStyle;
   translationStyle: TrackStyle;
+  originalDirection?: TextDirection;
+  translationDirection?: TextDirection;
+  textOverlays?: TextOverlay[];
   positions: TrackPositions;
   frequencyData: Uint8Array | null;
   /** Preview-only interactive state (disabled during video export) */
   interactive?: {
-    hoveredTrack: TrackKey | null;
-    draggingTrack: TrackKey | null;
+    hoveredId: string | null;
+    draggingId: string | null;
     showCenterSnapGuide: boolean;
   };
 }
 
 export interface RenderFrameResult {
-  bounds: Partial<Record<TrackKey, BoxBounds>>;
+  bounds: Record<string, BoxBounds>;
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -89,6 +95,17 @@ function drawRoundedRectPath(
     ctx.lineTo(x, y + r);
     ctx.quadraticCurveTo(x, y, x + r, y);
     ctx.closePath();
+  }
+}
+
+function applyCanvasLetterSpacing(ctx: CanvasRenderingContext2D, px: number): void {
+  const spacedCtx = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if ('letterSpacing' in spacedCtx) {
+    try {
+      spacedCtx.letterSpacing = `${px}px`;
+    } catch {
+      // Older browsers ignore letterSpacing on canvas
+    }
   }
 }
 
@@ -168,7 +185,6 @@ function getKenBurnsTransform(
   }
   const cycleSeconds = 28;
   const phase = (currentTime / cycleSeconds) * Math.PI * 2;
-  // Smoothly oscillates between 1.00 and 1.12 without jumps
   return {
     scale: 1 + 0.06 * (1 - Math.cos(phase)),
     panX: Math.sin(phase * 0.5) * width * 0.018,
@@ -241,7 +257,6 @@ function drawBackground(
     const kenBurns = getKenBurnsTransform(width, height, currentTime, config.kenBurns);
 
     if (config.fit === 'contain') {
-      // Blurred cover backdrop fills letterboxing cleanly on aspect-ratio mismatches
       const backdropBlur = Math.max(20, config.blur);
       drawFittedMedia(ctx, primaryMedia, width, height, 'cover', backdropBlur, { scale: 1.06, panX: 0, panY: 0 }, 1);
       if (secondaryVideo && blendAlpha > 0.001) {
@@ -270,7 +285,6 @@ function drawBackground(
       }
     }
   } else {
-    // Sleek dark-mode studio backdrop fallback when no photo or video is loaded
     const grad = ctx.createLinearGradient(0, 0, width, height);
     grad.addColorStop(0, '#09090b');
     grad.addColorStop(0.5, '#111322');
@@ -292,7 +306,6 @@ function drawBackground(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Dim / overlay darkness (0% - 85%)
   const dimAlpha = Math.max(0, Math.min(85, config.dim)) / 100;
   if (dimAlpha > 0) {
     ctx.fillStyle = `rgba(0, 0, 0, ${dimAlpha.toFixed(4)})`;
@@ -329,7 +342,6 @@ function drawVisualizer(
   const binCount = frequencyData ? Math.min(frequencyData.length, 64) : 0;
 
   for (let i = 0; i < barCount; i++) {
-    // Mirror low-to-mid frequencies symmetrically from center outward for a balanced studio look
     const distFromCenter = Math.abs(i - (half - 0.5)) / half;
     let level = 0;
 
@@ -339,7 +351,6 @@ function drawVisualizer(
         Math.floor(Math.pow(distFromCenter, 1.25) * (binCount * 0.72)),
       );
       const raw = frequencyData[binIdx] / 255;
-      // Shape response so bars look graceful and musical
       level = Math.pow(raw, 1.35) * (1 - distFromCenter * 0.22);
     }
 
@@ -356,39 +367,50 @@ function drawVisualizer(
   ctx.restore();
 }
 
-function drawLyricBox(
+function drawStyledTextBox(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  track: TrackKey,
-  cue: SubtitleCue,
-  currentTime: number,
-  style: TrackStyle,
-  normalizedPos: { x: number; y: number },
-  interactive?: {
-    hoveredTrack: TrackKey | null;
-    draggingTrack: TrackKey | null;
+  params: {
+    id: string;
+    label: string;
+    accentColor: string;
+    text: string;
+    alpha: number;
+    isRTL: boolean;
+    style: TrackStyle;
+    normalizedPos: { x: number; y: number };
+    interactive?: {
+      hoveredId: string | null;
+      draggingId: string | null;
+    };
   },
 ): BoxBounds | null {
-  const fadeAlpha = getCueFadeOpacity(cue, currentTime, 0.15);
-  if (fadeAlpha <= 0.001) return null;
+  const { id, label, accentColor, text, alpha, isRTL, style, normalizedPos, interactive } = params;
+  const cleanText = text.trim();
+  if (!cleanText || alpha <= 0.001) return null;
 
-  const isRTL = track === 'translation';
-  const fontSpec = `${style.fontWeight} ${style.fontSize}px "${style.fontFamily}", ${
-    isRTL ? '"Vazirmatn", Tahoma, sans-serif' : 'system-ui, sans-serif'
-  }`;
+  const fontMeta = getFontMeta(style.fontFamily);
+  const safeWeight = getSafeFontWeight(style.fontFamily, style.fontWeight);
+  const italicPrefix = style.italic && fontMeta.supportsItalic ? 'italic ' : '';
+  const fallbackStack = isRTL ? '"Vazirmatn", Tahoma, sans-serif' : '"Inter", system-ui, sans-serif';
+  const fontSpec = `${italicPrefix}${safeWeight} ${style.fontSize}px "${style.fontFamily}", ${fallbackStack}`;
+
+  // Never apply letter-spacing to connected Persian/Arabic script (would break ligatures!)
+  const effectiveLetterSpacing = !isRTL && style.letterSpacing ? style.letterSpacing : 0;
 
   ctx.save();
   ctx.font = fontSpec;
   ctx.direction = isRTL ? 'rtl' : 'ltr';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  applyCanvasLetterSpacing(ctx, effectiveLetterSpacing);
 
   const horizontalMargin = 24;
   const maxBoxWidth = Math.max(200, width * 0.9);
   const maxTextWidth = Math.max(120, maxBoxWidth - style.paddingX * 2);
 
-  const rawLines = wrapTextLines(ctx, cue.text, maxTextWidth, isRTL);
+  const rawLines = wrapTextLines(ctx, cleanText, maxTextWidth, isRTL);
   const renderLines = isRTL ? rawLines.map((line) => enforcePersianRTL(line)) : rawLines;
 
   let widestLine = 0;
@@ -399,13 +421,16 @@ function drawLyricBox(
     }
   }
 
-  const lineHeight = style.fontSize * (isRTL ? 1.5 : 1.32);
+  const extraPadY = isRTL ? (fontMeta.extraVerticalPad ?? 0) * (style.fontSize / 48) : 0;
+  const padY = style.paddingY + extraPadY;
+  const baseLineMult = fontMeta.lineHeightMultiplier;
+  const userLineScale = Math.max(0.8, Math.min(1.8, style.lineHeightScale ?? 1));
+  const lineHeight = style.fontSize * baseLineMult * userLineScale;
   const textBlockHeight = renderLines.length * lineHeight;
 
   const boxWidth = Math.min(maxBoxWidth, Math.ceil(widestLine + style.paddingX * 2));
-  const boxHeight = Math.ceil(textBlockHeight + style.paddingY * 2);
+  const boxHeight = Math.ceil(textBlockHeight + padY * 2);
 
-  // Convert normalized anchor to internal canvas pixels & softly clamp within viewport bounds
   const rawCenterX = normalizedPos.x * width;
   const rawCenterY = normalizedPos.y * height;
 
@@ -420,32 +445,43 @@ function drawLyricBox(
   const boxX = centerX - boxWidth / 2;
   const boxY = centerY - boxHeight / 2;
 
-  ctx.globalAlpha = fadeAlpha;
+  ctx.globalAlpha = alpha;
 
-  // Draw background box only when opacity > 0
   if (style.boxOpacity > 0) {
     const bgAlpha = Math.max(0, Math.min(100, style.boxOpacity)) / 100;
     drawRoundedRectPath(ctx, boxX, boxY, boxWidth, boxHeight, style.borderRadius);
     ctx.fillStyle = hexToRgba(style.boxColor, bgAlpha);
     ctx.fill();
 
-    // Subtle hairline glass border for studio polish
-    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.09 * bgAlpha).toFixed(4)})`;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.1 * bgAlpha).toFixed(4)})`;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
 
-  // Draw text lines
   ctx.font = fontSpec;
   ctx.direction = isRTL ? 'rtl' : 'ltr';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  applyCanvasLetterSpacing(ctx, effectiveLetterSpacing);
 
-  const firstLineY = boxY + style.paddingY + lineHeight / 2;
+  const firstLineY = boxY + padY + lineHeight / 2;
+  const glowAmount = Math.max(0, Math.min(100, style.textGlow ?? 0));
 
   for (let i = 0; i < renderLines.length; i++) {
     const line = renderLines[i];
     const lineY = firstLineY + i * lineHeight;
+
+    // Optional soft colored neon/cinema glow pass behind text
+    if (glowAmount > 0) {
+      ctx.save();
+      ctx.shadowColor = hexToRgba(style.textColor, 0.45 + glowAmount * 0.004);
+      ctx.shadowBlur = Math.max(10, (style.fontSize * 0.55 * glowAmount) / 100);
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = style.textColor;
+      ctx.fillText(line, centerX, lineY);
+      ctx.restore();
+    }
 
     if (style.textShadow) {
       ctx.save();
@@ -473,17 +509,13 @@ function drawLyricBox(
 
   ctx.restore();
 
-  // Preview-only selection outline while hovering or dragging (never drawn during video export)
   if (interactive) {
-    const isDragging = interactive.draggingTrack === track;
-    const isHovered = interactive.hoveredTrack === track;
+    const isDragging = interactive.draggingId === id;
+    const isHovered = interactive.hoveredId === id;
 
     if (isDragging || isHovered) {
-      const accent = track === 'original' ? '#38bdf8' : '#fbbf24';
-      const label = track === 'original' ? 'Original Lyrics' : 'Persian Translation';
-
       ctx.save();
-      ctx.strokeStyle = accent;
+      ctx.strokeStyle = accentColor;
       ctx.lineWidth = isDragging ? 3 : 2;
       ctx.setLineDash(isDragging ? [] : [10, 8]);
       drawRoundedRectPath(
@@ -497,32 +529,32 @@ function drawLyricBox(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Small floating handle tag above the box
-      ctx.font = '600 20px "Inter", system-ui, sans-serif';
-      ctx.direction = 'ltr';
-      ctx.textAlign = 'left';
+      ctx.font = '600 20px "Vazirmatn", "Inter", system-ui, sans-serif';
+      ctx.direction = 'rtl';
+      ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       const tagTextW = ctx.measureText(label).width;
       const tagW = tagTextW + 24;
       const tagH = 34;
-      const tagX = Math.max(16, Math.min(width - tagW - 16, boxX));
+      const tagX = Math.max(16, Math.min(width - tagW - 16, boxX + boxWidth - tagW));
       const tagY = boxY - tagH - 14 >= 16 ? boxY - tagH - 14 : boxY + boxHeight + 14;
 
       drawRoundedRectPath(ctx, tagX, tagY, tagW, tagH, 8);
-      ctx.fillStyle = 'rgba(9, 9, 11, 0.9)';
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.92)';
       ctx.fill();
-      ctx.strokeStyle = accent;
+      ctx.strokeStyle = accentColor;
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.fillStyle = accent;
-      ctx.fillText(label, tagX + 12, tagY + tagH / 2 + 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillText(label, tagX + tagW - 12, tagY + tagH / 2 + 1);
       ctx.restore();
     }
   }
 
   return {
-    track,
+    id,
+    label,
     x: boxX,
     y: boxY,
     width: boxWidth,
@@ -536,7 +568,6 @@ function drawCenterSnapGuide(ctx: CanvasRenderingContext2D, width: number, heigh
   const cx = Math.round(width / 2) + 0.5;
   ctx.save();
 
-  // Subtle glow behind line
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
   ctx.lineWidth = 6;
   ctx.beginPath();
@@ -544,7 +575,6 @@ function drawCenterSnapGuide(ctx: CanvasRenderingContext2D, width: number, heigh
   ctx.lineTo(cx, height);
   ctx.stroke();
 
-  // Crisp dashed center guide
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2;
   ctx.setLineDash([14, 10]);
@@ -554,14 +584,13 @@ function drawCenterSnapGuide(ctx: CanvasRenderingContext2D, width: number, heigh
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Center pill indicator at top
-  const label = 'CENTER';
-  ctx.font = '700 20px "Inter", system-ui, sans-serif';
-  ctx.direction = 'ltr';
+  const label = 'وسط تصویر';
+  ctx.font = '700 20px "Vazirmatn", system-ui, sans-serif';
+  ctx.direction = 'rtl';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const pillW = 114;
-  const pillH = 36;
+  const pillW = 132;
+  const pillH = 38;
   const pillX = width / 2 - pillW / 2;
   const pillY = 24;
 
@@ -576,7 +605,7 @@ function drawCenterSnapGuide(ctx: CanvasRenderingContext2D, width: number, heigh
 }
 
 /**
- * Pure deterministic frame renderer shared by both live PreviewCanvas and synced VideoExporter.
+ * Pure deterministic frame renderer shared by live PreviewCanvas and synced VideoExporter.
  */
 export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult {
   const {
@@ -591,6 +620,9 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
     translationCues,
     originalStyle,
     translationStyle,
+    originalDirection = 'auto',
+    translationDirection = 'auto',
+    textOverlays = [],
     positions,
     frequencyData,
     interactive,
@@ -606,55 +638,86 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
   ctx.imageSmoothingQuality = 'high';
   ctx.scale(scaleX, scaleY);
 
-  // 1. Background video or image (cover/contain + Ken Burns + blur + dim overlay)
+  // 1. Background video or image
   drawBackground(ctx, width, height, currentTime, backgroundImage, backgroundVideo, backgroundConfig);
 
-  // 2. Optional subtle audio frequency bar visualizer
+  // 2. Optional audio spectrum visualizer
   if (backgroundConfig.showVisualizer) {
     drawVisualizer(ctx, width, height, frequencyData);
   }
 
-  const bounds: Partial<Record<TrackKey, BoxBounds>> = {};
+  const bounds: Record<string, BoxBounds> = {};
 
-  // 3. Track 1: Original Lyrics (STRICT timestamp check — hidden completely during silent gaps)
+  // 3. Track 1: Original Lyrics
   const activeOriginal = getActiveCue(originalCues, currentTime);
   if (activeOriginal) {
-    const originalBounds = drawLyricBox(
-      ctx,
-      width,
-      height,
-      'original',
-      activeOriginal,
-      currentTime,
-      originalStyle,
-      positions.original,
+    const origAlpha = getCueFadeOpacity(activeOriginal, currentTime, 0.15);
+    const isOrigRTL = resolveTextDirection(activeOriginal.text, originalDirection, false);
+    const b = drawStyledTextBox(ctx, width, height, {
+      id: 'original',
+      label: 'متن اصلی',
+      accentColor: '#38bdf8',
+      text: activeOriginal.text,
+      alpha: origAlpha,
+      isRTL: isOrigRTL,
+      style: originalStyle,
+      normalizedPos: positions.original,
       interactive,
-    );
-    if (originalBounds) {
-      bounds.original = originalBounds;
-    }
+    });
+    if (b) bounds.original = b;
   }
 
-  // 4. Track 2: Persian Translation (STRICT timestamp check + RTL enforced with \u200F)
+  // 4. Track 2: Persian Translation / Subtitle
   const activeTranslation = getActiveCue(translationCues, currentTime);
   if (activeTranslation) {
-    const translationBounds = drawLyricBox(
-      ctx,
-      width,
-      height,
-      'translation',
-      activeTranslation,
-      currentTime,
-      translationStyle,
-      positions.translation,
+    const transAlpha = getCueFadeOpacity(activeTranslation, currentTime, 0.15);
+    const isTransRTL = resolveTextDirection(activeTranslation.text, translationDirection, true);
+    const b = drawStyledTextBox(ctx, width, height, {
+      id: 'translation',
+      label: 'ترجمه / زیرنویس',
+      accentColor: '#fbbf24',
+      text: activeTranslation.text,
+      alpha: transAlpha,
+      isRTL: isTransRTL,
+      style: translationStyle,
+      normalizedPos: positions.translation,
       interactive,
-    );
-    if (translationBounds) {
-      bounds.translation = translationBounds;
-    }
+    });
+    if (b) bounds.translation = b;
   }
 
-  // 5. Preview-only vertical center snap alignment guide
+  // 5. Custom Text & Title Overlays
+  for (let i = 0; i < textOverlays.length; i++) {
+    const overlay = textOverlays[i];
+    if (!overlay.visible || !overlay.text.trim()) continue;
+
+    let alpha = 1;
+    if (!overlay.alwaysVisible) {
+      if (currentTime < overlay.startTime || currentTime > overlay.endTime) continue;
+      alpha = getCueFadeOpacity(
+        { startTime: overlay.startTime, endTime: overlay.endTime },
+        currentTime,
+        Math.max(0, overlay.fadeDuration),
+      );
+    }
+
+    const isOverlayRTL = resolveTextDirection(overlay.text, overlay.direction, true);
+    const shortText = overlay.text.trim().split('\n')[0].slice(0, 18);
+    const b = drawStyledTextBox(ctx, width, height, {
+      id: overlay.id,
+      label: shortText || `متن ${i + 1}`,
+      accentColor: '#c084fc',
+      text: overlay.text,
+      alpha,
+      isRTL: isOverlayRTL,
+      style: overlay.style,
+      normalizedPos: overlay.position,
+      interactive,
+    });
+    if (b) bounds[overlay.id] = b;
+  }
+
+  // 6. Preview-only center snap alignment guide
   if (interactive?.showCenterSnapGuide) {
     drawCenterSnapGuide(ctx, width, height);
   }

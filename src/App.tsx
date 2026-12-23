@@ -14,7 +14,7 @@ import { ExportModal } from './components/ExportModal';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { SidebarControls } from './components/SidebarControls';
 import { SubtitleEditor } from './components/SubtitleEditor';
-import { TransportBar } from './components/TransportBar';
+import { TimelinePanel } from './components/TimelinePanel';
 import { useAudioEngine } from './hooks/useAudioEngine';
 import { useBackgroundVideo } from './hooks/useBackgroundVideo';
 import type {
@@ -25,11 +25,14 @@ import type {
   ExportProgress,
   ExportSettings,
   MediaFileInfo,
+  TextDirection,
+  TextOverlay,
   TrackKey,
   TrackPositions,
   TrackStyle,
   TrimRange,
-  VideoBackgroundConfig,
+  VideoClipSegment,
+  VideoTailRepeatMode,
 } from './types/studio';
 import {
   ASPECT_RATIOS,
@@ -38,7 +41,6 @@ import {
   DEFAULT_ORIGINAL_STYLE,
   DEFAULT_POSITIONS,
   DEFAULT_TRANSLATION_STYLE,
-  DEFAULT_VIDEO_BACKGROUND_CONFIG,
   EXPORT_QUALITIES,
   getMotionLevel,
 } from './types/studio';
@@ -50,7 +52,15 @@ import {
 } from './utils/demoAssets';
 import { parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
-import { getVideoLoopStats, resolveVideoBounds } from './utils/videoTimeline';
+import {
+  buildAutoFilledClips,
+  createClipFromSource,
+  createVideoClipId,
+  getSequenceCoverageStats,
+  layoutVideoSequence,
+  reorderVideoClip,
+  splitClipAtTimelineTime,
+} from './utils/videoTimeline';
 
 type StudioTab = 'media' | 'lyrics' | 'style';
 
@@ -96,17 +106,25 @@ export function App() {
   const [backgroundConfig, setBackgroundConfig] = useState<BackgroundConfig>(
     DEFAULT_BACKGROUND_CONFIG,
   );
-  const [videoConfig, setVideoConfig] = useState<VideoBackgroundConfig>(
-    DEFAULT_VIDEO_BACKGROUND_CONFIG,
-  );
   const [backgroundImage, setBackgroundImage] = useState<HTMLImageElement | null>(null);
   const [backgroundPreviewUrl, setBackgroundPreviewUrl] = useState<string | null>(null);
   const [backgroundInfo, setBackgroundInfo] = useState<MediaFileInfo | null>(null);
 
+  // Multi-clip video sequence state
+  const [videoClips, setVideoClips] = useState<VideoClipSegment[]>([]);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [videoStartOffset, setVideoStartOffset] = useState(0);
+  const [videoTailRepeat, setVideoTailRepeat] = useState<VideoTailRepeatMode>('hold');
+
+  // Lyrics & Custom Text Overlays
   const [originalRaw, setOriginalRaw] = useState<string>(DEMO_ORIGINAL_SRT);
   const [originalHint, setOriginalHint] = useState<string | undefined>('demo-original.srt');
   const [translationRaw, setTranslationRaw] = useState<string>(DEMO_TRANSLATION_SRT);
   const [translationHint, setTranslationHint] = useState<string | undefined>('demo-persian.srt');
+  const [originalDirection, setOriginalDirection] = useState<TextDirection>('auto');
+  const [translationDirection, setTranslationDirection] = useState<TextDirection>('auto');
+  const [textOverlays, setTextOverlays] = useState<TextOverlay[]>([]);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
 
   const [originalStyle, setOriginalStyle] = useState<TrackStyle>(DEFAULT_ORIGINAL_STYLE);
   const [translationStyle, setTranslationStyle] = useState<TrackStyle>(DEFAULT_TRANSLATION_STYLE);
@@ -135,7 +153,26 @@ export function App() {
     [translationRaw, translationHint, audioEngine.duration],
   );
 
-  // Automatically reset trim bounds when a new audio track duration loads
+  const videoLayout = useMemo(
+    () => layoutVideoSequence(videoClips, videoStartOffset, videoEngine.sourceDurations),
+    [videoClips, videoStartOffset, videoEngine.sourceDurations],
+  );
+
+  const hasCustomTrim =
+    audioEngine.duration > 0 &&
+    (trimRange.start > 0.05 || audioEngine.duration - (trimRange.end || audioEngine.duration) > 0.05);
+
+  const targetSongEnd =
+    hasCustomTrim && trimRange.end > 0 ? trimRange.end : audioEngine.duration;
+
+  const videoCoverage = useMemo(
+    () => getSequenceCoverageStats(videoLayout, targetSongEnd, videoTailRepeat),
+    [videoLayout, targetSongEnd, videoTailRepeat],
+  );
+
+  const hasActiveVideo = backgroundMode === 'video' && videoLayout.items.length > 0;
+
+  // Reset trim bounds when a new song loads
   useEffect(() => {
     if (audioEngine.duration > 0) {
       setTrimRange({ start: 0, end: audioEngine.duration });
@@ -144,7 +181,7 @@ export function App() {
     }
   }, [audioEngine.duration, audioEngine.audioInfo?.name]);
 
-  // Stop cut preview automatically when playhead reaches trim end
+  // Stop cut preview at trim end
   useEffect(() => {
     if (!isPreviewingCut) return;
     if (!audioEngine.isPlaying) {
@@ -171,9 +208,7 @@ export function App() {
         URL.revokeObjectURL(bgObjectUrlRef.current);
         bgObjectUrlRef.current = null;
       }
-      if (isObjectUrl) {
-        bgObjectUrlRef.current = src;
-      }
+      if (isObjectUrl) bgObjectUrlRef.current = src;
 
       const img = new Image();
       img.onload = () => {
@@ -191,8 +226,11 @@ export function App() {
   );
 
   const loadDemoProject = useCallback(() => {
-    videoEngine.removeVideo();
-    setVideoConfig(DEFAULT_VIDEO_BACKGROUND_CONFIG);
+    videoEngine.clearAllSources();
+    setVideoClips([]);
+    setSelectedClipId(null);
+    setVideoStartOffset(0);
+    setVideoTailRepeat('hold');
     setBackgroundMode('image');
 
     const demoWav = createDemoAudioBlob(24);
@@ -223,8 +261,12 @@ export function App() {
     setOriginalHint('demo-original.srt');
     setTranslationRaw(DEMO_TRANSLATION_SRT);
     setTranslationHint('demo-persian.srt');
+    setTextOverlays([]);
+    setSelectedOverlayId(null);
     setPositions(DEFAULT_POSITIONS);
-  }, [audioEngine.loadAudioBlob, loadImageFromSrc, videoEngine.removeVideo]);
+    setOriginalStyle(DEFAULT_ORIGINAL_STYLE);
+    setTranslationStyle(DEFAULT_TRANSLATION_STYLE);
+  }, [audioEngine.loadAudioBlob, loadImageFromSrc, videoEngine.clearAllSources]);
 
   useEffect(() => {
     loadDemoProject();
@@ -233,52 +275,17 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      if (bgObjectUrlRef.current) {
-        URL.revokeObjectURL(bgObjectUrlRef.current);
-      }
-      if (exportDownloadUrlRef.current) {
-        URL.revokeObjectURL(exportDownloadUrlRef.current);
-      }
+      if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
+      if (exportDownloadUrlRef.current) URL.revokeObjectURL(exportDownloadUrlRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || isExporting || isExportModalOpen) return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'TEXTAREA' ||
-          target.tagName === 'INPUT' ||
-          target.tagName === 'SELECT' ||
-          target.tagName === 'BUTTON' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      event.preventDefault();
-      setIsPreviewingCut(false);
-      void audioEngine.togglePlayPause();
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [audioEngine.togglePlayPause, isExporting, isExportModalOpen]);
 
   const handleBackgroundUpload = useCallback(
     (file: File) => {
       videoEngine.pause();
       setBackgroundMode('image');
       const url = URL.createObjectURL(file);
-      loadImageFromSrc(
-        url,
-        {
-          name: file.name,
-          size: file.size,
-          isDemo: false,
-        },
-        true,
-      );
+      loadImageFromSrc(url, { name: file.name, size: file.size, isDemo: false }, true);
     },
     [loadImageFromSrc, videoEngine.pause],
   );
@@ -293,46 +300,253 @@ export function App() {
     setBackgroundInfo(null);
   }, []);
 
-  const handleVideoUpload = useCallback(
-    (file: File) => {
+  const handleAddVideoFile = useCallback(
+    async (file: File) => {
+      const added = await videoEngine.addVideoFile(file);
+      if (!added) return;
       setBackgroundMode('video');
-      setVideoConfig(DEFAULT_VIDEO_BACKGROUND_CONFIG);
-      videoEngine.loadVideoFile(file, (dur) => {
-        setVideoConfig({
-          ...DEFAULT_VIDEO_BACKGROUND_CONFIG,
-          trimEnd: Number(dur.toFixed(2)),
-        });
-      });
+      const clip = createClipFromSource(added.id, added.duration, added.info.name);
+      setVideoClips((prev) => [...prev, clip]);
+      setSelectedClipId(clip.id);
     },
-    [videoEngine.loadVideoFile],
+    [videoEngine.addVideoFile],
   );
 
-  const handleVideoRemove = useCallback(() => {
-    videoEngine.removeVideo();
-    setVideoConfig(DEFAULT_VIDEO_BACKGROUND_CONFIG);
-    setBackgroundMode('image');
-  }, [videoEngine.removeVideo]);
+  const handleAppendClipFromSource = useCallback(
+    (sourceId: string) => {
+      const src = videoEngine.sources.find((s) => s.id === sourceId);
+      if (!src) return;
+      const clip = createClipFromSource(src.id, src.duration, src.info.name);
+      setVideoClips((prev) => [...prev, clip]);
+      setSelectedClipId(clip.id);
+      setBackgroundMode('video');
+    },
+    [videoEngine.sources],
+  );
+
+  const handleRemoveVideoSource = useCallback(
+    (sourceId: string) => {
+      videoEngine.removeSource(sourceId);
+      setVideoClips((prev) => {
+        const next = prev.filter((c) => c.sourceId !== sourceId);
+        if (next.length === 0) {
+          setBackgroundMode('image');
+          setSelectedClipId(null);
+        } else if (selectedClipId && !next.some((c) => c.id === selectedClipId)) {
+          setSelectedClipId(next[0].id);
+        }
+        return next;
+      });
+    },
+    [videoEngine.removeSource, selectedClipId],
+  );
+
+  const handleUpdateClip = useCallback((clipId: string, patch: Partial<VideoClipSegment>) => {
+    setVideoClips((prev) =>
+      prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+    );
+  }, []);
+
+  const handleDuplicateClip = useCallback((clipId: string, reversed = false) => {
+    setVideoClips((prev) => {
+      const idx = prev.findIndex((c) => c.id === clipId);
+      if (idx === -1) return prev;
+      const original = prev[idx];
+      const cloneId = createVideoClipId('clip');
+      const clone: VideoClipSegment = {
+        ...original,
+        id: cloneId,
+        direction: reversed
+          ? original.direction === 'forward'
+            ? 'reverse'
+            : 'forward'
+          : original.direction,
+        crossfadeIn: reversed ? 0 : original.crossfadeIn,
+      };
+      setSelectedClipId(cloneId);
+      return [...prev.slice(0, idx + 1), clone, ...prev.slice(idx + 1)];
+    });
+  }, []);
+
+  const handleToggleClipReverse = useCallback((clipId: string) => {
+    setVideoClips((prev) =>
+      prev.map((c) =>
+        c.id === clipId
+          ? { ...c, direction: c.direction === 'forward' ? 'reverse' : 'forward' }
+          : c,
+      ),
+    );
+  }, []);
+
+  const handleSplitClipAtPlayhead = useCallback(() => {
+    const res = splitClipAtTimelineTime(videoClips, videoLayout, audioEngine.currentTime);
+    if (!res) return;
+    setVideoClips(res.clips);
+    setSelectedClipId(res.newSelectedId);
+  }, [videoClips, videoLayout, audioEngine.currentTime]);
+
+  const handleMoveClip = useCallback((clipId: string, delta: -1 | 1) => {
+    setVideoClips((prev) => {
+      const idx = prev.findIndex((c) => c.id === clipId);
+      if (idx === -1) return prev;
+      return reorderVideoClip(prev, clipId, idx + delta);
+    });
+  }, []);
+
+  const handleReorderClip = useCallback((clipId: string, targetIndex: number) => {
+    setVideoClips((prev) => reorderVideoClip(prev, clipId, targetIndex));
+  }, []);
+
+  const handleDeleteClip = useCallback(
+    (clipId: string) => {
+      setVideoClips((prev) => {
+        if (prev.length <= 1) return prev;
+        const next = prev.filter((c) => c.id !== clipId);
+        if (selectedClipId === clipId) {
+          setSelectedClipId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [selectedClipId],
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isExporting || isExportModalOpen) return;
+      const target = event.target as HTMLElement | null;
+      const isEditingText =
+        target &&
+        (target.tagName === 'TEXTAREA' ||
+          target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isEditingText) return;
+
+      if (event.code === 'Space') {
+        if (target?.tagName === 'BUTTON') return;
+        event.preventDefault();
+        setIsPreviewingCut(false);
+        void audioEngine.togglePlayPause();
+        return;
+      }
+
+      if (backgroundMode === 'video' && videoClips.length > 0 && selectedClipId) {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
+          event.preventDefault();
+          handleDuplicateClip(selectedClipId, false);
+        } else if (
+          ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') ||
+          (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 's')
+        ) {
+          event.preventDefault();
+          handleSplitClipAtPlayhead();
+        } else if (
+          (event.key === 'Delete' || event.key === 'Backspace') &&
+          videoClips.length > 1
+        ) {
+          event.preventDefault();
+          handleDeleteClip(selectedClipId);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    audioEngine.togglePlayPause,
+    isExporting,
+    isExportModalOpen,
+    backgroundMode,
+    videoClips.length,
+    selectedClipId,
+    handleDuplicateClip,
+    handleSplitClipAtPlayhead,
+    handleDeleteClip,
+  ]);
+
+  const handleAutoFillVideo = useCallback(
+    (boomerang: boolean) => {
+      if (videoClips.length === 0 || targetSongEnd <= 0) return;
+      const { clips: filled, usedTailFallback } = buildAutoFilledClips(
+        videoClips,
+        videoStartOffset,
+        targetSongEnd,
+        videoEngine.sourceDurations,
+        { boomerang, crossfade: 0 },
+      );
+      setVideoClips(filled);
+      if (usedTailFallback) {
+        setVideoTailRepeat(boomerang ? 'pingpong' : 'loop');
+      }
+    },
+    [videoClips, videoStartOffset, targetSongEnd, videoEngine.sourceDurations],
+  );
 
   const handleBackgroundModeChange = useCallback(
     (mode: BackgroundMediaType) => {
-      if (mode !== 'video') {
-        videoEngine.pause();
-      }
+      if (mode !== 'video') videoEngine.pause();
       setBackgroundMode(mode);
     },
     [videoEngine.pause],
   );
 
-  const handlePositionChange = useCallback((track: TrackKey, pos: BoxPosition) => {
-    setPositions((prev) => ({
-      ...prev,
-      [track]: pos,
-    }));
+  const handlePositionChange = useCallback((targetId: string, pos: BoxPosition) => {
+    if (targetId === 'original' || targetId === 'translation') {
+      setPositions((prev) => ({
+        ...prev,
+        [targetId]: pos,
+      }));
+    } else {
+      setTextOverlays((prev) =>
+        prev.map((o) => (o.id === targetId ? { ...o, position: pos } : o)),
+      );
+    }
   }, []);
 
   const handleResetPositions = useCallback(() => {
     setPositions(DEFAULT_POSITIONS);
   }, []);
+
+  const handleAddOverlay = useCallback((overlay: TextOverlay) => {
+    setTextOverlays((prev) => [...prev, overlay]);
+  }, []);
+
+  const handleUpdateOverlay = useCallback((id: string, patch: Partial<TextOverlay>) => {
+    setTextOverlays((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+  }, []);
+
+  const handleUpdateOverlayStyle = useCallback((id: string, patch: Partial<TrackStyle>) => {
+    setTextOverlays((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, style: { ...o.style, ...patch } } : o)),
+    );
+  }, []);
+
+  const handleDuplicateOverlay = useCallback((id: string) => {
+    setTextOverlays((prev) => {
+      const target = prev.find((o) => o.id === id);
+      if (!target) return prev;
+      const clone: TextOverlay = {
+        ...target,
+        id: `ov-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        position: {
+          x: target.position.x,
+          y: Math.min(0.92, target.position.y + 0.08),
+        },
+        style: { ...target.style },
+      };
+      setSelectedOverlayId(clone.id);
+      return [...prev, clone];
+    });
+  }, []);
+
+  const handleDeleteOverlay = useCallback(
+    (id: string) => {
+      setTextOverlays((prev) => prev.filter((o) => o.id !== id));
+      if (selectedOverlayId === id) setSelectedOverlayId(null);
+    },
+    [selectedOverlayId],
+  );
 
   const handleTrimRangeChange = useCallback(
     (next: TrimRange) => {
@@ -371,9 +585,6 @@ export function App() {
     setIsPreviewingCut(false);
 
     const dur = audioEngine.duration;
-    const hasCustomTrim =
-      dur > 0 && (trimRange.start > 0.05 || dur - (trimRange.end || dur) > 0.05);
-
     setExportSettings((prev) => ({
       ...prev,
       useTrim: hasCustomTrim ? true : prev.useTrim,
@@ -384,17 +595,14 @@ export function App() {
       totalDuration: dur,
     });
     setIsExportModalOpen(true);
-  }, [audioEngine, videoEngine, isExporting, trimRange.end, trimRange.start]);
-
-  const hasActiveVideo =
-    backgroundMode === 'video' && Boolean(videoEngine.videoInfo && videoEngine.duration > 0);
+  }, [audioEngine, videoEngine, isExporting, hasCustomTrim]);
 
   const getBackgroundVideoFrame = useCallback(
     (songTime: number, playing: boolean) => {
       if (!hasActiveVideo) return null;
-      return videoEngine.syncToSongTime(songTime, playing, videoConfig);
+      return videoEngine.syncSequenceToSongTime(songTime, playing, videoLayout, videoTailRepeat);
     },
-    [hasActiveVideo, videoEngine.syncToSongTime, videoConfig],
+    [hasActiveVideo, videoEngine.syncSequenceToSongTime, videoLayout, videoTailRepeat],
   );
 
   const handleStartExport = useCallback(() => {
@@ -403,7 +611,6 @@ export function App() {
     if (!canvas || !audioEl) return;
 
     videoEngine.pause();
-
     if (exportDownloadUrlRef.current) {
       URL.revokeObjectURL(exportDownloadUrlRef.current);
       exportDownloadUrlRef.current = null;
@@ -425,14 +632,18 @@ export function App() {
       trimStart: startSec,
       trimEnd: endSec,
       backgroundImage: backgroundMode === 'image' ? backgroundImage : null,
-      backgroundVideoBlob: hasActiveVideo ? videoEngine.getVideoBlob() : null,
-      backgroundVideoDuration: hasActiveVideo ? videoEngine.duration : 0,
-      videoConfig: hasActiveVideo ? videoConfig : undefined,
+      videoSources: hasActiveVideo ? videoEngine.sources : [],
+      videoClips: hasActiveVideo ? videoClips : [],
+      videoStartOffset,
+      videoTailRepeat,
       backgroundConfig,
       originalCues: originalParsed.cues,
       translationCues: translationParsed.cues,
       originalStyle,
       translationStyle,
+      originalDirection,
+      translationDirection,
+      textOverlays,
       positions,
       audioFileName: audioEngine.audioInfo?.name || 'lyric-video',
       onProgress: (nextProgress) => {
@@ -451,16 +662,14 @@ export function App() {
     audioEngine.getAudioBlob,
     audioEngine.audioInfo?.name,
     videoEngine.pause,
-    videoEngine.getVideoBlob,
-    videoEngine.duration,
+    videoEngine.sources,
+    videoClips,
+    videoStartOffset,
+    videoTailRepeat,
     hasActiveVideo,
     backgroundMode,
-    videoConfig,
     aspectRatio,
-    exportSettings.fps,
-    exportSettings.quality,
-    exportSettings.compression,
-    exportSettings.useTrim,
+    exportSettings,
     trimRange.start,
     trimRange.end,
     backgroundImage,
@@ -469,6 +678,9 @@ export function App() {
     translationParsed.cues,
     originalStyle,
     translationStyle,
+    originalDirection,
+    translationDirection,
+    textOverlays,
     positions,
   ]);
 
@@ -495,32 +707,16 @@ export function App() {
   }, [audioEngine.duration, isExporting]);
 
   const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
-  const totalCueCount = originalParsed.cues.length + translationParsed.cues.length;
+  const totalTextCount =
+    originalParsed.cues.length + translationParsed.cues.length + textOverlays.length;
   const exportBadgeLabel = `REC • ${EXPORT_QUALITIES[exportProgress.quality].label} • ${exportProgress.fps} FPS`;
-
-  const videoBadgeLabel = useMemo(() => {
-    if (!hasActiveVideo) return null;
-    const bounds = resolveVideoBounds(videoEngine.duration, videoConfig);
-    const modeLabel =
-      videoConfig.loopMode === 'pingpong'
-        ? 'Boomerang'
-        : videoConfig.loopMode === 'hold'
-          ? 'Freeze'
-          : 'Loop';
-    const speedTag = Math.abs(bounds.playbackRate - 1) > 0.02 ? ` • ${bounds.playbackRate.toFixed(2)}×` : '';
-    return `Video ${modeLabel} • ${bounds.clipDuration.toFixed(1)}s${speedTag}`;
-  }, [hasActiveVideo, videoEngine.duration, videoConfig]);
-
-  const videoSummaryLabel = useMemo(() => {
-    if (!hasActiveVideo) return null;
-    return getVideoLoopStats(audioEngine.duration, videoConfig, videoEngine.duration).summaryLabel;
-  }, [hasActiveVideo, audioEngine.duration, videoConfig, videoEngine.duration]);
+  const videoBadgeLabel = hasActiveVideo ? videoCoverage.summaryLabel : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#090a0e] text-zinc-100 lg:h-screen lg:overflow-hidden">
       <audio ref={audioEngine.audioRef} preload="metadata" crossOrigin="anonymous" className="hidden" />
       <video
-        ref={videoEngine.videoRef}
+        ref={videoEngine.primaryVideoRef}
         muted
         playsInline
         preload="auto"
@@ -537,20 +733,24 @@ export function App() {
       />
 
       {/* Clean Minimal Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0d0e14]/95 px-5 py-3 backdrop-blur-md">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0d0e14]/95 px-5 py-2.5 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-amber-400 text-zinc-950 shadow-md shadow-sky-500/20">
             <Clapperboard className="h-4 w-4" />
           </div>
-          <h1 className="text-sm font-bold tracking-tight text-white sm:text-base">
-            LyricForge
-          </h1>
+          <div className="leading-tight">
+            <h1 className="text-sm font-bold tracking-tight text-white">استودیو LyricForge</h1>
+            <p className="hidden text-[10px] text-zinc-400 sm:block">
+              ویرایش ویدیو، آهنگ، متن و زیرنویس
+            </p>
+          </div>
         </div>
 
         <div
           role="group"
-          aria-label="Video aspect ratio"
+          aria-label="نسبت تصویر ویدیو"
           className="flex items-center gap-1 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1"
+          dir="ltr"
         >
           {(Object.keys(ASPECT_RATIOS) as AspectRatioKey[]).map((key) => {
             const cfg = ASPECT_RATIOS[key];
@@ -570,8 +770,12 @@ export function App() {
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
-                <span>{cfg.label}</span>
-                <span className={`hidden text-[10px] sm:inline ${active ? 'text-zinc-600' : 'text-zinc-500'}`}>
+                <span className="font-latin-mono">{cfg.label}</span>
+                <span
+                  className={`hidden text-[10px] sm:inline ${
+                    active ? 'text-zinc-600' : 'text-zinc-500'
+                  }`}
+                >
                   {cfg.platform}
                 </span>
               </button>
@@ -588,82 +792,28 @@ export function App() {
           {isExporting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Rendering {exportProgress.percent}%
+              در حال رندر {exportProgress.percent}%
             </>
           ) : (
             <>
               <Download className="h-4 w-4" />
-              Export Video
+              خروجی ویدیو
             </>
           )}
         </button>
       </header>
 
-      {/* Simplified 2-Column Workspace */}
+      {/* Main 2-Column Studio (in RTL: inspector on right, preview+timeline on left) */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <PreviewCanvas
-            canvasRef={canvasRef}
-            aspectRatio={aspectRatio}
-            currentTime={audioEngine.currentTime}
-            isPlaying={audioEngine.isPlaying}
-            isExporting={isExporting}
-            exportBadgeLabel={exportBadgeLabel}
-            backgroundImage={backgroundMode === 'image' ? backgroundImage : null}
-            getBackgroundVideoFrame={getBackgroundVideoFrame}
-            videoFrameRevision={videoEngine.frameRevision}
-            videoBadgeLabel={videoBadgeLabel}
-            backgroundConfig={backgroundConfig}
-            originalCues={originalParsed.cues}
-            translationCues={translationParsed.cues}
-            originalStyle={originalStyle}
-            translationStyle={translationStyle}
-            positions={positions}
-            getFrequencyData={audioEngine.getFrequencyData}
-            onPositionChange={handlePositionChange}
-            onResetPositions={handleResetPositions}
-          />
-
-          <TransportBar
-            isPlaying={audioEngine.isPlaying}
-            isPreviewingCut={isPreviewingCut}
-            isExporting={isExporting}
-            hasAudio={hasAudio}
-            currentTime={audioEngine.currentTime}
-            duration={audioEngine.duration}
-            volume={audioEngine.volume}
-            isMuted={audioEngine.isMuted}
-            originalCues={originalParsed.cues}
-            translationCues={translationParsed.cues}
-            trimRange={trimRange}
-            isTrimOpen={isTrimOpen}
-            onToggleTrimOpen={() => setIsTrimOpen((prev) => !prev)}
-            onTrimRangeChange={handleTrimRangeChange}
-            onResetTrim={handleResetTrim}
-            onPreviewCut={() => void handlePreviewCut()}
-            onStopPreviewCut={handleStopPreviewCut}
-            onTogglePlayPause={() => {
-              setIsPreviewingCut(false);
-              void audioEngine.togglePlayPause();
-            }}
-            onSeek={(t) => {
-              setIsPreviewingCut(false);
-              audioEngine.seek(t);
-            }}
-            onVolumeChange={audioEngine.setVolume}
-            onToggleMute={audioEngine.toggleMute}
-          />
-        </div>
-
         {/* Right Guided 3-Step Inspector */}
         <aside
-          aria-label="Studio controls"
-          className="flex w-full shrink-0 flex-col border-t border-white/[0.06] bg-[#111218] lg:w-[400px] lg:border-t-0 lg:border-l xl:w-[430px]"
+          aria-label="تنظیمات استودیو"
+          className="order-2 flex w-full shrink-0 flex-col border-t border-white/[0.06] bg-[#111218] lg:order-1 lg:w-[400px] lg:border-t-0 lg:border-l xl:w-[430px]"
         >
-          <div className="border-b border-white/[0.06] px-4 py-3">
+          <div className="border-b border-white/[0.06] px-4 py-2.5">
             <div
               role="tablist"
-              aria-label="Studio workflow steps"
+              aria-label="مراحل کار"
               className="grid grid-cols-3 gap-1 rounded-xl bg-black/35 p-1"
             >
               <button
@@ -678,7 +828,7 @@ export function App() {
                 }`}
               >
                 <ImageIcon className="h-3.5 w-3.5 text-sky-400" />
-                <span>1. Media</span>
+                <span>۱. رسانه</span>
               </button>
 
               <button
@@ -693,10 +843,10 @@ export function App() {
                 }`}
               >
                 <Languages className="h-3.5 w-3.5 text-amber-400" />
-                <span>2. Lyrics</span>
-                {totalCueCount > 0 && (
-                  <span className="rounded-full bg-white/10 px-1.5 font-mono text-[10px] text-zinc-300">
-                    {totalCueCount}
+                <span>۲. متن</span>
+                {totalTextCount > 0 && (
+                  <span className="font-latin-mono rounded-full bg-white/10 px-1.5 text-[10px] text-zinc-300">
+                    {totalTextCount}
                   </span>
                 )}
               </button>
@@ -713,7 +863,7 @@ export function App() {
                 }`}
               >
                 <Palette className="h-3.5 w-3.5 text-indigo-400" />
-                <span>3. Style</span>
+                <span>۳. فونت و ظاهر</span>
               </button>
             </div>
           </div>
@@ -725,7 +875,13 @@ export function App() {
                 translationRaw={translationRaw}
                 originalParsed={originalParsed}
                 translationParsed={translationParsed}
+                originalDirection={originalDirection}
+                translationDirection={translationDirection}
+                textOverlays={textOverlays}
+                selectedOverlayId={selectedOverlayId}
                 currentTime={audioEngine.currentTime}
+                audioDuration={audioEngine.duration}
+                trimRange={trimRange}
                 disabled={isExporting}
                 onOriginalChange={(raw, hint) => {
                   setOriginalRaw(raw);
@@ -735,6 +891,16 @@ export function App() {
                   setTranslationRaw(raw);
                   if (hint !== undefined) setTranslationHint(hint);
                 }}
+                onDirectionChange={(track: TrackKey, dir: TextDirection) => {
+                  if (track === 'original') setOriginalDirection(dir);
+                  else setTranslationDirection(dir);
+                }}
+                onAddOverlay={handleAddOverlay}
+                onUpdateOverlay={handleUpdateOverlay}
+                onUpdateOverlayStyle={handleUpdateOverlayStyle}
+                onDuplicateOverlay={handleDuplicateOverlay}
+                onDeleteOverlay={handleDeleteOverlay}
+                onSelectOverlay={setSelectedOverlayId}
                 onSeekToTime={(t) => {
                   setIsPreviewingCut(false);
                   audioEngine.seek(t);
@@ -754,28 +920,38 @@ export function App() {
                 onBackgroundConfigChange={(patch) =>
                   setBackgroundConfig((prev) => ({ ...prev, ...patch }))
                 }
-                videoInfo={videoEngine.videoInfo}
-                videoPreviewUrl={videoEngine.videoUrl}
-                videoDuration={videoEngine.duration}
+                videoSources={videoEngine.sources}
+                videoClips={videoClips}
+                videoLayout={videoLayout}
+                videoCoverage={videoCoverage}
+                selectedClipId={selectedClipId}
+                videoStartOffset={videoStartOffset}
+                videoTailRepeat={videoTailRepeat}
                 videoError={videoEngine.error}
-                videoConfig={videoConfig}
-                onVideoUpload={handleVideoUpload}
-                onVideoRemove={handleVideoRemove}
-                onVideoConfigChange={(patch) =>
-                  setVideoConfig((prev) => ({ ...prev, ...patch }))
-                }
+                onAddVideoFile={(file) => void handleAddVideoFile(file)}
+                onAppendClipFromSource={handleAppendClipFromSource}
+                onRemoveVideoSource={handleRemoveVideoSource}
+                onUpdateClip={handleUpdateClip}
+                onDuplicateClip={handleDuplicateClip}
+                onAutoFillVideo={handleAutoFillVideo}
+                onVideoStartOffsetChange={setVideoStartOffset}
+                onVideoTailRepeatChange={setVideoTailRepeat}
                 audioInfo={audioEngine.audioInfo}
                 audioDuration={audioEngine.duration}
+                songTrimStart={trimRange.start}
                 onAudioUpload={audioEngine.loadAudioFile}
                 onLoadDemoProject={loadDemoProject}
                 originalStyle={originalStyle}
                 translationStyle={translationStyle}
+                textOverlays={textOverlays}
+                selectedOverlayId={selectedOverlayId}
                 onOriginalStyleChange={(patch) =>
                   setOriginalStyle((prev) => ({ ...prev, ...patch }))
                 }
                 onTranslationStyleChange={(patch) =>
                   setTranslationStyle((prev) => ({ ...prev, ...patch }))
                 }
+                onUpdateOverlayStyle={handleUpdateOverlayStyle}
                 onResetPositions={handleResetPositions}
                 onNextStep={activeTab === 'media' ? () => setActiveTab('lyrics') : undefined}
                 disabled={isExporting}
@@ -783,6 +959,85 @@ export function App() {
             )}
           </div>
         </aside>
+
+        {/* Left Preview Stage & Unified Timeline */}
+        <div className="order-1 flex min-h-0 min-w-0 flex-1 flex-col lg:order-2">
+          <PreviewCanvas
+            canvasRef={canvasRef}
+            aspectRatio={aspectRatio}
+            currentTime={audioEngine.currentTime}
+            isPlaying={audioEngine.isPlaying}
+            isExporting={isExporting}
+            exportBadgeLabel={exportBadgeLabel}
+            backgroundImage={backgroundMode === 'image' ? backgroundImage : null}
+            getBackgroundVideoFrame={getBackgroundVideoFrame}
+            videoFrameRevision={videoEngine.frameRevision}
+            videoBadgeLabel={videoBadgeLabel}
+            backgroundConfig={backgroundConfig}
+            originalCues={originalParsed.cues}
+            translationCues={translationParsed.cues}
+            originalStyle={originalStyle}
+            translationStyle={translationStyle}
+            originalDirection={originalDirection}
+            translationDirection={translationDirection}
+            textOverlays={textOverlays}
+            positions={positions}
+            getFrequencyData={audioEngine.getFrequencyData}
+            onPositionChange={handlePositionChange}
+            onSelectOverlay={setSelectedOverlayId}
+            onResetPositions={handleResetPositions}
+          />
+
+          <TimelinePanel
+            isPlaying={audioEngine.isPlaying}
+            isPreviewingCut={isPreviewingCut}
+            isExporting={isExporting}
+            hasAudio={hasAudio}
+            currentTime={audioEngine.currentTime}
+            duration={audioEngine.duration}
+            volume={audioEngine.volume}
+            isMuted={audioEngine.isMuted}
+            waveformPeaks={audioEngine.waveformPeaks}
+            originalCues={originalParsed.cues}
+            translationCues={translationParsed.cues}
+            textOverlays={textOverlays}
+            trimRange={trimRange}
+            isTrimOpen={isTrimOpen}
+            onToggleTrimOpen={() => setIsTrimOpen((prev) => !prev)}
+            onTrimRangeChange={handleTrimRangeChange}
+            onResetTrim={handleResetTrim}
+            onPreviewCut={() => void handlePreviewCut()}
+            onStopPreviewCut={handleStopPreviewCut}
+            onTogglePlayPause={() => {
+              setIsPreviewingCut(false);
+              void audioEngine.togglePlayPause();
+            }}
+            onSeek={(t) => {
+              setIsPreviewingCut(false);
+              audioEngine.seek(t);
+            }}
+            onVolumeChange={audioEngine.setVolume}
+            onToggleMute={audioEngine.toggleMute}
+            hasVideoClips={backgroundMode === 'video' && videoLayout.items.length > 0}
+            videoSources={videoEngine.sources}
+            videoLayout={videoLayout}
+            videoCoverage={videoCoverage}
+            videoStartOffset={videoStartOffset}
+            videoTailRepeat={videoTailRepeat}
+            selectedClipId={selectedClipId}
+            onAddVideoFile={(file) => void handleAddVideoFile(file)}
+            onSelectClip={setSelectedClipId}
+            onDuplicateClip={handleDuplicateClip}
+            onToggleClipReverse={handleToggleClipReverse}
+            onSplitClipAtPlayhead={handleSplitClipAtPlayhead}
+            onMoveClip={handleMoveClip}
+            onReorderClip={handleReorderClip}
+            onDeleteClip={handleDeleteClip}
+            onTrimClipEdges={handleUpdateClip}
+            onVideoStartOffsetChange={setVideoStartOffset}
+            onAutoFillVideo={handleAutoFillVideo}
+          />
+        </div>
       </main>
 
       <ExportModal
@@ -790,7 +1045,7 @@ export function App() {
         progress={exportProgress}
         aspectRatio={aspectRatio}
         motionLevel={getMotionLevel(backgroundConfig, hasActiveVideo)}
-        videoSummaryLabel={videoSummaryLabel}
+        videoSummaryLabel={videoBadgeLabel}
         audioDuration={audioEngine.duration}
         trimRange={trimRange}
         settings={exportSettings}

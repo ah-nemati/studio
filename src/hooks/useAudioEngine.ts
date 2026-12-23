@@ -17,6 +17,7 @@ export interface AudioEngine {
   duration: number;
   volume: number;
   isMuted: boolean;
+  waveformPeaks: number[];
   loadAudioFile: (file: File) => void;
   loadAudioBlob: (blob: Blob, info: MediaFileInfo, initialSeekTime?: number) => void;
   togglePlayPause: () => Promise<void>;
@@ -32,6 +33,53 @@ export interface AudioEngine {
   }>;
 }
 
+async function computeWaveformPeaks(blob: Blob, barCount = 220): Promise<number[]> {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return [];
+    const buf = await blob.arrayBuffer();
+    const ctx = new AudioCtx();
+    let decoded: AudioBuffer;
+    try {
+      decoded = await ctx.decodeAudioData(buf.slice(0));
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+
+    const ch0 = decoded.getChannelData(0);
+    const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : null;
+    const totalSamples = decoded.length;
+    if (totalSamples <= 0) return [];
+
+    const samplesPerBar = Math.max(1, Math.floor(totalSamples / barCount));
+    const peaks: number[] = new Array(barCount).fill(0);
+    let maxPeak = 0.001;
+
+    for (let i = 0; i < barCount; i++) {
+      const start = i * samplesPerBar;
+      const end = Math.min(totalSamples, start + samplesPerBar);
+      // Sample stride keeps decoding instant even for 10-minute lossless WAVs
+      const stride = Math.max(1, Math.floor((end - start) / 256));
+      let sum = 0;
+      let count = 0;
+      for (let s = start; s < end; s += stride) {
+        const v = ch1 ? (Math.abs(ch0[s]) + Math.abs(ch1[s])) * 0.5 : Math.abs(ch0[s]);
+        sum += v;
+        count += 1;
+      }
+      const avg = count > 0 ? sum / count : 0;
+      peaks[i] = avg;
+      if (avg > maxPeak) maxPeak = avg;
+    }
+
+    return peaks.map((p) => Math.max(0.08, Math.min(1, p / maxPeak)));
+  } catch {
+    return [];
+  }
+}
+
 export function useAudioEngine(): AudioEngine {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const nodesRef = useRef<WebAudioNodes | null>(null);
@@ -39,6 +87,7 @@ export function useAudioEngine(): AudioEngine {
   const objectUrlRef = useRef<string | null>(null);
   const audioBlobRef = useRef<Blob | null>(null);
   const pendingInitialSeekRef = useRef<number | null>(null);
+  const waveformRequestIdRef = useRef(0);
 
   const [audioInfo, setAudioInfo] = useState<MediaFileInfo | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -46,17 +95,15 @@ export function useAudioEngine(): AudioEngine {
   const [duration, setDuration] = useState(0);
   const [volume, setVolumeState] = useState(0.9);
   const [isMuted, setIsMuted] = useState(false);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
 
-  // Lazily create Web Audio API graph once per HTMLAudioElement to avoid InvalidStateError
   const ensureAudioGraphReady = useCallback(async () => {
     const audioEl = audioRef.current;
     if (!audioEl) {
-      throw new Error('Audio element is not mounted.');
+      throw new Error('پخش‌کننده صوتی آماده نیست.');
     }
 
     if (!nodesRef.current) {
-      // Keep element volume at unity so Web Audio GainNode exclusively controls speaker monitor
-      // while MediaStreamAudioDestinationNode always receives full-scale audio for video export.
       audioEl.volume = 1;
       audioEl.muted = false;
 
@@ -74,8 +121,6 @@ export function useAudioEngine(): AudioEngine {
 
       const mediaStreamDestination = context.createMediaStreamDestination();
 
-      // source -> analyser -> gain -> speakers
-      //                   \-> mediaStreamDestination (for synced MediaRecorder export)
       source.connect(analyser);
       analyser.connect(gain);
       gain.connect(context.destination);
@@ -101,7 +146,6 @@ export function useAudioEngine(): AudioEngine {
     };
   }, [isMuted, volume]);
 
-  // Keep GainNode synchronized with volume & mute controls
   useEffect(() => {
     const gain = nodesRef.current?.gain;
     if (gain) {
@@ -112,7 +156,6 @@ export function useAudioEngine(): AudioEngine {
     }
   }, [volume, isMuted]);
 
-  // Wire persistent <audio> DOM events
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -129,10 +172,7 @@ export function useAudioEngine(): AudioEngine {
       }
     };
 
-    const handleTimeUpdate = () => {
-      setCurrentTime(audio.currentTime);
-    };
-
+    const handleTimeUpdate = () => setCurrentTime(audio.currentTime);
     const handlePlay = () => setIsPlaying(true);
     const handlePause = () => setIsPlaying(false);
     const handleEnded = () => {
@@ -159,7 +199,6 @@ export function useAudioEngine(): AudioEngine {
     };
   }, []);
 
-  // High-frequency rAF clock sync while playing so subtitle fade transitions are silky smooth
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
@@ -175,7 +214,6 @@ export function useAudioEngine(): AudioEngine {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (objectUrlRef.current) {
@@ -207,6 +245,14 @@ export function useAudioEngine(): AudioEngine {
       setAudioInfo(info);
       setIsPlaying(false);
       setCurrentTime(initialSeekTime);
+
+      const reqId = ++waveformRequestIdRef.current;
+      setWaveformPeaks([]);
+      void computeWaveformPeaks(blob, 220).then((peaks) => {
+        if (waveformRequestIdRef.current === reqId) {
+          setWaveformPeaks(peaks);
+        }
+      });
     },
     [],
   );
@@ -285,6 +331,7 @@ export function useAudioEngine(): AudioEngine {
     duration,
     volume,
     isMuted,
+    waveformPeaks,
     loadAudioFile,
     loadAudioBlob,
     togglePlayPause,
