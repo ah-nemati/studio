@@ -143,9 +143,10 @@ export function PreviewCanvas({
 
     const computeFit = () => {
       const rect = stage.getBoundingClientRect();
-      const pad = 24;
+      const isNarrow = rect.width < 640;
+      const pad = isNarrow ? 12 : 24;
       const availW = Math.max(180, rect.width - pad);
-      const availH = Math.max(160, rect.height - pad);
+      const availH = Math.max(140, rect.height - pad);
       const ratio = dims.width / dims.height;
 
       let fitW = availW;
@@ -158,7 +159,7 @@ export function PreviewCanvas({
 
       setDisplaySize({
         width: Math.max(140, Math.floor(fitW)),
-        height: Math.max(140, Math.floor(fitH)),
+        height: Math.max(100, Math.floor(fitH)),
       });
     };
 
@@ -346,8 +347,8 @@ export function PreviewCanvas({
       aria-label="پیش‌نمایش زنده ویدیو"
       className="flex min-h-0 flex-1 flex-col bg-[radial-gradient(ellipse_at_center,_rgba(30,34,54,0.4)_0%,_rgba(9,10,14,1)_72%)]"
     >
-      {/* Calm Stage Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-2.5 pb-1 text-xs">
+      {/* Desktop Stage Bar (hidden on mobile to maximize preview size) */}
+      <div className="hidden flex-wrap items-center justify-between gap-2 px-4 pt-2.5 pb-1 text-xs lg:flex">
         <div className="flex flex-wrap items-center gap-2 text-zinc-400">
           <span dir="ltr" className="font-latin-mono inline-block text-[11px] text-zinc-500">
             {dims.width} × {dims.height}
@@ -364,14 +365,14 @@ export function PreviewCanvas({
           {showCenterSnapGuide ? (
             <span className="inline-flex items-center gap-1 font-medium text-sky-400">
               <Crosshair className="h-3.5 w-3.5" />
-              وسط تصویر قفل شد
+              وسط قفل شد
             </span>
           ) : inSilentGap && !isExporting ? (
-            <span className="text-zinc-500">لحظه بی‌متن — زیرنویس پنهان</span>
+            <span className="text-zinc-500">لحظه بی‌متن</span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-zinc-400">
               <Move className="h-3.5 w-3.5 text-zinc-500" />
-              متن‌ها را مستقیم روی تصویر بکشید و جابجا کنید
+              متن‌ها را روی تصویر بکشید
             </span>
           )}
         </div>
@@ -383,17 +384,17 @@ export function PreviewCanvas({
           className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          بازنشانی چیدمان
+          بازنشانی مکان
         </button>
       </div>
 
       {/* Hero Stage */}
       <div
         ref={stageRef}
-        className="relative flex min-h-[220px] flex-1 items-center justify-center overflow-hidden p-3"
+        className="relative flex aspect-video max-h-[34dvh] w-full items-center justify-center overflow-hidden p-1.5 lg:aspect-auto lg:max-h-none lg:min-h-[220px] lg:flex-1 lg:p-3"
       >
         <div
-          className="relative overflow-hidden rounded-2xl bg-black shadow-[0_24px_80px_-12px_rgba(0,0,0,0.85)] ring-1 ring-white/10 transition-[width,height] duration-200 ease-out"
+          className="relative overflow-hidden rounded-xl bg-black shadow-[0_16px_60px_-12px_rgba(0,0,0,0.85)] ring-1 ring-white/10 transition-[width,height] duration-200 ease-out lg:rounded-2xl"
           style={{
             width: `${displaySize.width}px`,
             height: `${displaySize.height}px`,
@@ -412,6 +413,19 @@ export function PreviewCanvas({
             }}
             className={`block h-full w-full touch-none ${cursorClass}`}
           />
+
+          {/* Compact mobile-only reset button */}
+          {!isExporting && (
+            <button
+              type="button"
+              onClick={onResetPositions}
+              aria-label="بازنشانی مکان متن‌ها"
+              title="بازنشانی مکان متن‌ها"
+              className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-zinc-200 backdrop-blur-sm transition hover:bg-black/80 lg:hidden"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           {isExporting && (
             <div className="pointer-events-none absolute top-3.5 right-3.5 inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-rose-300 backdrop-blur-sm">

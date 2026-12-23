@@ -732,21 +732,18 @@ export function App() {
         className="pointer-events-none fixed -left-[9999px] top-0 h-0.5 w-0.5 opacity-[0.001]"
       />
 
-      {/* Clean Minimal Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0d0e14]/95 px-5 py-2.5 backdrop-blur-md">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-amber-400 text-zinc-950 shadow-md shadow-sky-500/20">
+      {/* Clean Minimal Single-Row Top Bar */}
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-white/[0.07] bg-[#0d0e14]/95 px-3.5 py-2 pt-[max(0.5rem,env(safe-area-inset-top,0px))] backdrop-blur-md lg:static lg:px-5 lg:py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-amber-400 text-zinc-950 shadow-md shadow-sky-500/20">
             <Clapperboard className="h-4 w-4" />
           </div>
-          <div className="leading-tight">
-            <h1 className="text-sm font-bold tracking-tight text-white">استودیو LyricForge</h1>
-            <p className="hidden text-[10px] text-zinc-400 sm:block">
-              ویرایش ویدیو، آهنگ، متن و زیرنویس
-            </p>
+          <div className="min-w-0 leading-tight">
+            <h1 className="truncate text-sm font-bold tracking-tight text-white">LyricForge</h1>
           </div>
         </div>
 
-        <div className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-200">
+        <div className="hidden items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-200 lg:inline-flex">
           <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
           <span className="font-medium">تمام‌صفحه بدون برش</span>
           <span dir="ltr" className="font-latin-mono rounded-md bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-zinc-300">
@@ -758,30 +755,31 @@ export function App() {
           type="button"
           disabled={!hasAudio || isExporting}
           onClick={handleOpenExportSettings}
-          className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:text-sm"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:px-4 sm:text-sm"
         >
           {isExporting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              در حال رندر {exportProgress.percent}%
+              <span>{exportProgress.percent}%</span>
             </>
           ) : (
             <>
               <Download className="h-4 w-4" />
-              خروجی ویدیو
+              <span>خروجی</span>
             </>
           )}
         </button>
       </header>
 
-      {/* Main 2-Column Studio (in RTL: inspector on right, preview+timeline on left) */}
-      <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+      {/* Main Studio (Mobile: pinned preview -> timeline -> active panel + bottom nav; Desktop: 2-col) */}
+      <main className="flex min-h-0 flex-1 flex-col pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:flex-row lg:overflow-hidden lg:pb-0">
         {/* Right Guided 3-Step Inspector */}
         <aside
           aria-label="تنظیمات استودیو"
-          className="order-2 flex w-full shrink-0 flex-col border-t border-white/[0.06] bg-[#111218] lg:order-1 lg:w-[400px] lg:border-t-0 lg:border-l xl:w-[430px]"
+          className="order-3 flex w-full shrink-0 flex-col bg-[#111218] lg:order-1 lg:w-[400px] lg:border-l lg:border-white/[0.06] xl:w-[430px]"
         >
-          <div className="border-b border-white/[0.06] px-4 py-2.5">
+          {/* Desktop Tab Switcher (mobile uses the fixed thumb-friendly bottom nav) */}
+          <div className="hidden border-b border-white/[0.06] px-4 py-2.5 lg:block">
             <div
               role="tablist"
               aria-label="مراحل کار"
@@ -799,7 +797,7 @@ export function App() {
                 }`}
               >
                 <ImageIcon className="h-3.5 w-3.5 text-sky-400" />
-                <span>۱. رسانه</span>
+                <span>رسانه</span>
               </button>
 
               <button
@@ -814,7 +812,7 @@ export function App() {
                 }`}
               >
                 <Languages className="h-3.5 w-3.5 text-amber-400" />
-                <span>۲. متن</span>
+                <span>متن</span>
                 {totalTextCount > 0 && (
                   <span className="font-latin-mono rounded-full bg-white/10 px-1.5 text-[10px] text-zinc-300">
                     {totalTextCount}
@@ -834,12 +832,12 @@ export function App() {
                 }`}
               >
                 <Palette className="h-3.5 w-3.5 text-indigo-400" />
-                <span>۳. فونت و ظاهر</span>
+                <span>فونت</span>
               </button>
             </div>
           </div>
 
-          <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div role="tabpanel" className="flex min-h-0 flex-1 flex-col lg:overflow-hidden">
             {activeTab === 'lyrics' ? (
               <SubtitleEditor
                 originalRaw={originalRaw}
@@ -876,7 +874,6 @@ export function App() {
                   setIsPreviewingCut(false);
                   audioEngine.seek(t);
                 }}
-                onNextStep={() => setActiveTab('style')}
               />
             ) : (
               <SidebarControls
@@ -925,41 +922,43 @@ export function App() {
                 }
                 onUpdateOverlayStyle={handleUpdateOverlayStyle}
                 onResetPositions={handleResetPositions}
-                onNextStep={activeTab === 'media' ? () => setActiveTab('lyrics') : undefined}
                 disabled={isExporting}
               />
             )}
           </div>
         </aside>
 
-        {/* Left Preview Stage & Unified Timeline */}
-        <div className="order-1 flex min-h-0 min-w-0 flex-1 flex-col lg:order-2">
-          <PreviewCanvas
-            canvasRef={canvasRef}
-            outputDims={outputDims}
-            currentTime={audioEngine.currentTime}
-            isPlaying={audioEngine.isPlaying}
-            isExporting={isExporting}
-            exportBadgeLabel={exportBadgeLabel}
-            backgroundImage={backgroundMode === 'image' ? backgroundImage : null}
-            getBackgroundVideoFrame={getBackgroundVideoFrame}
-            videoFrameRevision={videoEngine.frameRevision}
-            videoBadgeLabel={videoBadgeLabel}
-            backgroundConfig={backgroundConfig}
-            originalCues={originalParsed.cues}
-            translationCues={translationParsed.cues}
-            originalStyle={originalStyle}
-            translationStyle={translationStyle}
-            originalDirection={originalDirection}
-            translationDirection={translationDirection}
-            textOverlays={textOverlays}
-            positions={positions}
-            onPositionChange={handlePositionChange}
-            onSelectOverlay={setSelectedOverlayId}
-            onResetPositions={handleResetPositions}
-          />
+        {/* Preview Stage (pinned on mobile) & Unified Timeline */}
+        <div className="contents lg:order-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-1 lg:flex-col">
+          <div className="sticky top-[calc(56px+env(safe-area-inset-top,0px))] z-20 order-1 border-b border-white/[0.06] bg-[#090a0e] lg:static lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:border-b-0">
+            <PreviewCanvas
+              canvasRef={canvasRef}
+              outputDims={outputDims}
+              currentTime={audioEngine.currentTime}
+              isPlaying={audioEngine.isPlaying}
+              isExporting={isExporting}
+              exportBadgeLabel={exportBadgeLabel}
+              backgroundImage={backgroundMode === 'image' ? backgroundImage : null}
+              getBackgroundVideoFrame={getBackgroundVideoFrame}
+              videoFrameRevision={videoEngine.frameRevision}
+              videoBadgeLabel={videoBadgeLabel}
+              backgroundConfig={backgroundConfig}
+              originalCues={originalParsed.cues}
+              translationCues={translationParsed.cues}
+              originalStyle={originalStyle}
+              translationStyle={translationStyle}
+              originalDirection={originalDirection}
+              translationDirection={translationDirection}
+              textOverlays={textOverlays}
+              positions={positions}
+              onPositionChange={handlePositionChange}
+              onSelectOverlay={setSelectedOverlayId}
+              onResetPositions={handleResetPositions}
+            />
+          </div>
 
-          <TimelinePanel
+          <div className="order-2 shrink-0">
+            <TimelinePanel
             isPlaying={audioEngine.isPlaying}
             isPreviewingCut={isPreviewingCut}
             isExporting={isExporting}
@@ -1008,8 +1007,78 @@ export function App() {
             onVideoStartOffsetChange={setVideoStartOffset}
             onAutoFillVideo={handleAutoFillVideo}
           />
+          </div>
         </div>
       </main>
+
+      {/* Fixed Thumb-Friendly Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="بخش‌های اصلی"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.08] bg-[#0d0e14] px-2 pt-1 pb-[max(0.45rem,env(safe-area-inset-bottom,0px))] lg:hidden"
+      >
+        <div className="grid grid-cols-3 gap-1" role="tablist" aria-label="تب‌های موبایل">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'media'}
+            onClick={() => setActiveTab('media')}
+            className={`relative flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold transition ${
+              activeTab === 'media'
+                ? 'bg-sky-500/12 text-sky-300'
+                : 'text-zinc-400 active:bg-white/[0.05]'
+            }`}
+          >
+            {activeTab === 'media' && (
+              <span className="absolute inset-x-5 top-0 h-0.5 rounded-full bg-sky-400" />
+            )}
+            <ImageIcon className="h-5 w-5" />
+            <span>رسانه</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'lyrics'}
+            onClick={() => setActiveTab('lyrics')}
+            className={`relative flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold transition ${
+              activeTab === 'lyrics'
+                ? 'bg-amber-500/12 text-amber-300'
+                : 'text-zinc-400 active:bg-white/[0.05]'
+            }`}
+          >
+            {activeTab === 'lyrics' && (
+              <span className="absolute inset-x-5 top-0 h-0.5 rounded-full bg-amber-400" />
+            )}
+            <div className="relative">
+              <Languages className="h-5 w-5" />
+              {totalTextCount > 0 && (
+                <span className="font-latin-mono absolute -top-1.5 -left-3 rounded-full bg-amber-400 px-1 text-[9px] font-bold text-zinc-950">
+                  {totalTextCount}
+                </span>
+              )}
+            </div>
+            <span>متن</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'style'}
+            onClick={() => setActiveTab('style')}
+            className={`relative flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold transition ${
+              activeTab === 'style'
+                ? 'bg-indigo-500/12 text-indigo-300'
+                : 'text-zinc-400 active:bg-white/[0.05]'
+            }`}
+          >
+            {activeTab === 'style' && (
+              <span className="absolute inset-x-5 top-0 h-0.5 rounded-full bg-indigo-400" />
+            )}
+            <Palette className="h-5 w-5" />
+            <span>فونت</span>
+          </button>
+        </div>
+      </nav>
 
       <ExportModal
         isOpen={isExportModalOpen}

@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowLeftRight,
   AudioWaveform,
   ChevronLeft,
@@ -403,47 +402,6 @@ function TrackStyleFields({
         }}
       />
 
-      {/* Weight & Italic */}
-      <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1 text-xs text-zinc-400">
-          <span>ضخامت</span>
-          <select
-            value={safeWeight}
-            disabled={disabled || meta.weights.length <= 1}
-            onChange={(e) => onChange({ fontWeight: Number(e.target.value) as FontWeightOption })}
-            className="w-full rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-2 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
-          >
-            {meta.weights.map((w) => (
-              <option key={w} value={w}>
-                {getWeightLabelFa(w)} ({w})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="flex flex-col justify-end">
-          {meta.supportsItalic ? (
-            <button
-              type="button"
-              disabled={disabled}
-              aria-pressed={Boolean(style.italic)}
-              onClick={() => onChange({ italic: !style.italic })}
-              className={`rounded-xl border px-3 py-2 text-xs font-medium italic transition ${
-                style.italic
-                  ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
-                  : 'border-white/10 bg-[#0b0c10] text-zinc-300 hover:border-white/25'
-              }`}
-            >
-              کج (Italic)
-            </button>
-          ) : (
-            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-center text-[11px] text-zinc-500">
-              {meta.hint}
-            </div>
-          )}
-        </div>
-      </div>
-
       <SliderRow
         label="اندازه متن"
         valueLabel={`${style.fontSize}px`}
@@ -454,93 +412,23 @@ function TrackStyleFields({
         onChange={(fontSize) => onChange({ fontSize })}
       />
 
-      <div className="grid grid-cols-2 gap-3">
-        <SliderRow
-          label="فاصله خطوط"
-          valueLabel={`${(style.lineHeightScale ?? 1).toFixed(2)}×`}
-          value={style.lineHeightScale ?? 1}
-          min={0.85}
-          max={1.5}
-          step={0.05}
-          disabled={disabled}
-          onChange={(lineHeightScale) => onChange({ lineHeightScale })}
-        />
-        {showLetterSpacing ? (
-          <SliderRow
-            label="فاصله حروف"
-            valueLabel={`${(style.letterSpacing ?? 0).toFixed(1)}px`}
-            value={style.letterSpacing ?? 0}
-            min={0}
-            max={10}
-            step={0.5}
-            disabled={disabled}
-            onChange={(letterSpacing) => onChange({ letterSpacing })}
-          />
-        ) : (
-          <SliderRow
-            label="درخشش (Glow)"
-            valueLabel={`${style.textGlow ?? 0}%`}
-            value={style.textGlow ?? 0}
-            min={0}
-            max={100}
-            disabled={disabled}
-            onChange={(textGlow) => onChange({ textGlow })}
-          />
-        )}
-      </div>
-
-      {showLetterSpacing && (
-        <SliderRow
-          label="درخشش ملایم (Glow)"
-          valueLabel={`${style.textGlow ?? 0}%`}
-          value={style.textGlow ?? 0}
-          min={0}
-          max={100}
-          disabled={disabled}
-          onChange={(textGlow) => onChange({ textGlow })}
-        />
-      )}
-
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-2 items-end gap-3">
         <label className="space-y-1 text-xs text-zinc-400">
           <span>رنگ متن</span>
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-1.5">
+          <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-1.5">
             <input
               type="color"
               value={style.textColor}
               disabled={disabled}
               onChange={(e) => onChange({ textColor: e.target.value })}
-              className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+              className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
             />
             <span className="font-latin-mono text-[11px] uppercase text-zinc-300">{style.textColor}</span>
           </div>
         </label>
 
-        <label className="space-y-1 text-xs text-zinc-400">
-          <span>رنگ کادر</span>
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-1.5">
-            <input
-              type="color"
-              value={style.boxColor}
-              disabled={disabled}
-              onChange={(e) => onChange({ boxColor: e.target.value })}
-              className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
-            />
-            <span className="font-latin-mono text-[11px] uppercase text-zinc-300">{style.boxColor}</span>
-          </div>
-        </label>
-      </div>
-
-      <ToggleRow
-        label="سایه و خط دور متن"
-        checked={style.textShadow}
-        disabled={disabled}
-        onChange={(textShadow) => onChange({ textShadow })}
-      />
-
-      <div className="space-y-3 border-t border-white/[0.06] pt-3">
         <SliderRow
-          label="شفافیت کادر پشت متن"
+          label="شفافیت کادر"
           valueLabel={`${style.boxOpacity}%`}
           value={style.boxOpacity}
           min={0}
@@ -548,38 +436,151 @@ function TrackStyleFields({
           disabled={disabled}
           onChange={(boxOpacity) => onChange({ boxOpacity })}
         />
+      </div>
 
-        <div className="grid grid-cols-2 gap-3">
+      <ToggleRow
+        label="سایه متن"
+        checked={style.textShadow}
+        disabled={disabled}
+        onChange={(textShadow) => onChange({ textShadow })}
+      />
+
+      {/* Secondary styling tucked cleanly away for simplicity on mobile */}
+      <details className="studio-accordion rounded-xl border border-white/[0.06] bg-black/25">
+        <summary className="flex min-h-[40px] items-center justify-between px-3 py-2 text-xs font-medium text-zinc-400 transition hover:text-zinc-200">
+          <span>تنظیمات بیشتر</span>
+          <ChevronLeft className="accordion-chevron h-3.5 w-3.5" />
+        </summary>
+        <div className="space-y-3.5 border-t border-white/[0.06] px-3 py-3">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1 text-xs text-zinc-400">
+              <span>ضخامت</span>
+              <select
+                value={safeWeight}
+                disabled={disabled || meta.weights.length <= 1}
+                onChange={(e) => onChange({ fontWeight: Number(e.target.value) as FontWeightOption })}
+                className="min-h-[40px] w-full rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-2 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+              >
+                {meta.weights.map((w) => (
+                  <option key={w} value={w}>
+                    {getWeightLabelFa(w)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {meta.supportsItalic && (
+              <div className="flex flex-col justify-end">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={Boolean(style.italic)}
+                  onClick={() => onChange({ italic: !style.italic })}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-medium italic transition ${
+                    style.italic
+                      ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                      : 'border-white/10 bg-[#0b0c10] text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  کج
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <SliderRow
+              label="فاصله خطوط"
+              valueLabel={`${(style.lineHeightScale ?? 1).toFixed(2)}×`}
+              value={style.lineHeightScale ?? 1}
+              min={0.85}
+              max={1.5}
+              step={0.05}
+              disabled={disabled}
+              onChange={(lineHeightScale) => onChange({ lineHeightScale })}
+            />
+            {showLetterSpacing ? (
+              <SliderRow
+                label="فاصله حروف"
+                valueLabel={`${(style.letterSpacing ?? 0).toFixed(1)}px`}
+                value={style.letterSpacing ?? 0}
+                min={0}
+                max={10}
+                step={0.5}
+                disabled={disabled}
+                onChange={(letterSpacing) => onChange({ letterSpacing })}
+              />
+            ) : (
+              <SliderRow
+                label="درخشش"
+                valueLabel={`${style.textGlow ?? 0}%`}
+                value={style.textGlow ?? 0}
+                min={0}
+                max={100}
+                disabled={disabled}
+                onChange={(textGlow) => onChange({ textGlow })}
+              />
+            )}
+          </div>
+
+          {showLetterSpacing && (
+            <SliderRow
+              label="درخشش"
+              valueLabel={`${style.textGlow ?? 0}%`}
+              value={style.textGlow ?? 0}
+              min={0}
+              max={100}
+              disabled={disabled}
+              onChange={(textGlow) => onChange({ textGlow })}
+            />
+          )}
+
+          <label className="block space-y-1 text-xs text-zinc-400">
+            <span>رنگ کادر</span>
+            <div className="flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-1.5">
+              <input
+                type="color"
+                value={style.boxColor}
+                disabled={disabled}
+                onChange={(e) => onChange({ boxColor: e.target.value })}
+                className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
+              />
+              <span className="font-latin-mono text-[11px] uppercase text-zinc-300">{style.boxColor}</span>
+            </div>
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <SliderRow
+              label="حاشیه افقی"
+              valueLabel={`${style.paddingX}px`}
+              value={style.paddingX}
+              min={0}
+              max={80}
+              disabled={disabled}
+              onChange={(paddingX) => onChange({ paddingX })}
+            />
+            <SliderRow
+              label="حاشیه عمودی"
+              valueLabel={`${style.paddingY}px`}
+              value={style.paddingY}
+              min={0}
+              max={50}
+              disabled={disabled}
+              onChange={(paddingY) => onChange({ paddingY })}
+            />
+          </div>
+
           <SliderRow
-            label="حاشیه افقی"
-            valueLabel={`${style.paddingX}px`}
-            value={style.paddingX}
+            label="گردی گوشه"
+            valueLabel={`${style.borderRadius}px`}
+            value={style.borderRadius}
             min={0}
-            max={80}
+            max={40}
             disabled={disabled}
-            onChange={(paddingX) => onChange({ paddingX })}
-          />
-          <SliderRow
-            label="حاشیه عمودی"
-            valueLabel={`${style.paddingY}px`}
-            value={style.paddingY}
-            min={0}
-            max={50}
-            disabled={disabled}
-            onChange={(paddingY) => onChange({ paddingY })}
+            onChange={(borderRadius) => onChange({ borderRadius })}
           />
         </div>
-
-        <SliderRow
-          label="گردی گوشه‌ها"
-          valueLabel={`${style.borderRadius}px`}
-          value={style.borderRadius}
-          min={0}
-          max={40}
-          disabled={disabled}
-          onChange={(borderRadius) => onChange({ borderRadius })}
-        />
-      </div>
+      </details>
     </div>
   );
 }
@@ -607,7 +608,7 @@ export function SidebarControls({
   onBackgroundRemove,
   onBackgroundConfigChange,
   videoSources,
-  videoClips,
+  videoClips: _videoClips,
   videoLayout,
   videoCoverage,
   selectedClipId,
@@ -636,7 +637,7 @@ export function SidebarControls({
   onTranslationStyleChange,
   onUpdateOverlayStyle,
   onResetPositions,
-  onNextStep,
+  onNextStep: _onNextStep,
   disabled,
 }: SidebarControlsProps) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -743,16 +744,16 @@ export function SidebarControls({
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-semibold text-zinc-100">
-                {audioInfo ? audioInfo.name : 'انتخاب فایل صوتی'}
+                {audioInfo ? audioInfo.name : 'انتخاب آهنگ'}
               </div>
               <div className="mt-0.5 text-[11px] text-zinc-400">
                 {audioInfo ? (
                   <>
-                    <span className="font-latin-mono">{formatTimeDisplay(audioDuration)}</span> •{' '}
-                    {audioInfo.isDemo ? 'آهنگ دمو (برای تغییر کلیک کنید)' : 'برای تغییر کلیک کنید'}
+                    <span className="font-latin-mono">{formatTimeDisplay(audioDuration)}</span>
+                    {audioInfo.isDemo ? ' • دمو' : ' • تغییر'}
                   </>
                 ) : (
-                  'MP3, WAV, M4A, OGG'
+                  'MP3, WAV, M4A'
                 )}
               </div>
             </div>
@@ -768,22 +769,22 @@ export function SidebarControls({
               ) : (
                 <ImageIcon className="h-4 w-4 text-sky-400" />
               )}
-              پس‌زمینه (عکس یا ویدیو)
+              پس‌زمینه
             </h2>
 
-            <div className="flex items-center gap-1 rounded-lg bg-black/40 p-0.5">
+            <div className="flex items-center gap-1 rounded-xl bg-black/40 p-1">
               <button
                 type="button"
                 disabled={disabled}
                 aria-pressed={backgroundMode === 'image'}
                 onClick={() => onBackgroundModeChange('image')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   backgroundMode === 'image'
                     ? 'bg-white/15 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <ImageIcon className="h-3 w-3" />
+                <ImageIcon className="h-3.5 w-3.5" />
                 عکس
               </button>
               <button
@@ -791,13 +792,13 @@ export function SidebarControls({
                 disabled={disabled}
                 aria-pressed={backgroundMode === 'video'}
                 onClick={() => onBackgroundModeChange('video')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   backgroundMode === 'video'
                     ? 'bg-sky-500 text-zinc-950'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Film className="h-3 w-3" />
+                <Film className="h-3.5 w-3.5" />
                 ویدیو
               </button>
             </div>
@@ -833,12 +834,10 @@ export function SidebarControls({
                 type="button"
                 disabled={disabled}
                 onClick={() => videoInputRef.current?.click()}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-sky-400/35 bg-sky-500/[0.05] px-3 py-3 text-xs font-semibold text-sky-200 transition hover:border-sky-400/70 hover:bg-sky-500/[0.1] disabled:opacity-50"
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-sky-400/35 bg-sky-500/[0.05] px-3 py-3 text-xs font-semibold text-sky-200 transition hover:border-sky-400/70 hover:bg-sky-500/[0.1] disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" />
-                {videoSources.length > 0
-                  ? 'افزودن ویدیو یا GIF جدید'
-                  : 'انتخاب ویدیو یا GIF (MP4, WebM, MOV, MKV, GIF...)'}
+                {videoSources.length > 0 ? 'افزودن ویدیو یا GIF جدید' : 'افزودن ویدیو یا GIF'}
               </button>
 
               {videoError && (
@@ -1000,14 +999,14 @@ export function SidebarControls({
                         <button
                           type="button"
                           onClick={() => nudgeSelectedClip('start', -0.5)}
-                          className="font-latin-mono flex-1 rounded bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                          className="font-latin-mono min-h-[36px] flex-1 rounded-lg bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:rounded sm:py-0.5 sm:text-[10px]"
                         >
                           -0.5s
                         </button>
                         <button
                           type="button"
                           onClick={() => nudgeSelectedClip('start', 0.5)}
-                          className="font-latin-mono flex-1 rounded bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                          className="font-latin-mono min-h-[36px] flex-1 rounded-lg bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:rounded sm:py-0.5 sm:text-[10px]"
                         >
                           +0.5s
                         </button>
@@ -1041,14 +1040,14 @@ export function SidebarControls({
                         <button
                           type="button"
                           onClick={() => nudgeSelectedClip('end', -0.5)}
-                          className="font-latin-mono flex-1 rounded bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                          className="font-latin-mono min-h-[36px] flex-1 rounded-lg bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:rounded sm:py-0.5 sm:text-[10px]"
                         >
                           -0.5s
                         </button>
                         <button
                           type="button"
                           onClick={() => nudgeSelectedClip('end', 0.5)}
-                          className="font-latin-mono flex-1 rounded bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                          className="font-latin-mono min-h-[36px] flex-1 rounded-lg bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:rounded sm:py-0.5 sm:text-[10px]"
                         >
                           +0.5s
                         </button>
@@ -1056,20 +1055,8 @@ export function SidebarControls({
                     </div>
                   </div>
 
-                  {/* Speed */}
-                  <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
-                    <SliderRow
-                      label="سرعت (کشیدن / کوتاه کردن زمان)"
-                      valueLabel={`${selectedItem.playbackRate.toFixed(2)}×`}
-                      value={selectedItem.playbackRate}
-                      min={0.25}
-                      max={2.5}
-                      step={0.05}
-                      disabled={disabled}
-                      onChange={(playbackRate) =>
-                        onUpdateClip(selectedItem.clip.id, { playbackRate })
-                      }
-                    />
+                    <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                    <span className="block text-[11px] text-zinc-400">سرعت کلیپ</span>
                     <div className="grid grid-cols-5 gap-1" dir="ltr">
                       {SPEED_PRESETS.map((rate) => (
                         <button
@@ -1077,7 +1064,7 @@ export function SidebarControls({
                           type="button"
                           disabled={disabled}
                           onClick={() => onUpdateClip(selectedItem.clip.id, { playbackRate: rate })}
-                          className={`font-latin-mono rounded-lg py-1 text-[10px] font-semibold transition ${
+                          className={`font-latin-mono min-h-[38px] rounded-lg py-1.5 text-xs font-semibold transition ${
                             Math.abs(selectedItem.playbackRate - rate) < 0.02
                               ? 'bg-white/15 text-white'
                               : 'bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
@@ -1089,62 +1076,10 @@ export function SidebarControls({
                     </div>
                   </div>
 
-                  {/* Crossfade into this clip */}
-                  {maxFadeIn > 0 && (
-                    <div className="border-t border-white/[0.06] pt-2.5">
-                      <SliderRow
-                        label="فید نرم از کلیپ قبلی"
-                        valueLabel={
-                          selectedItem.clip.crossfadeIn > 0.02
-                            ? `${selectedItem.clip.crossfadeIn.toFixed(2)}s`
-                            : 'خاموش'
-                        }
-                        value={Math.min(selectedItem.clip.crossfadeIn, maxFadeIn)}
-                        min={0}
-                        max={maxFadeIn}
-                        step={0.05}
-                        disabled={disabled}
-                        onChange={(crossfadeIn) =>
-                          onUpdateClip(selectedItem.clip.id, { crossfadeIn })
-                        }
-                      />
-                    </div>
-                  )}
-
-                  {/* Sequence Start Offset & Tail Repeat Mode */}
-                  <div className="space-y-2.5 border-t border-white/[0.06] pt-2.5">
-                    {maxStartOffset > 0.5 && (
-                      <div className="space-y-1.5">
-                        <SliderRow
-                          label="شروع ویدیو روی آهنگ"
-                          valueLabel={
-                            videoStartOffset > 0.05
-                              ? formatTimeDisplay(videoStartOffset, true)
-                              : '00:00 (ابتدا)'
-                          }
-                          value={Math.min(videoStartOffset, maxStartOffset)}
-                          min={0}
-                          max={maxStartOffset}
-                          step={0.2}
-                          disabled={disabled}
-                          onChange={onVideoStartOffsetChange}
-                        />
-                        {songTrimStart > 0.1 && Math.abs(videoStartOffset - songTrimStart) > 0.1 && (
-                          <button
-                            type="button"
-                            onClick={() => onVideoStartOffsetChange(Number(songTrimStart.toFixed(2)))}
-                            className="text-[10px] font-medium text-sky-300 hover:underline"
-                          >
-                            همتراز با شروع بازه آهنگ ({formatTimeDisplay(songTrimStart, true)})
-                          </button>
-                        )}
-                      </div>
-                    )}
-
+                  {/* Tail Repeat Mode */}
+                  <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
                     <div className="space-y-1.5">
-                      <span className="block text-[11px] text-zinc-400">
-                        اگر ویدیوها کوتاه‌تر از آهنگ بودند:
-                      </span>
+                      <span className="block text-[11px] text-zinc-400">وقتی ویدیو کوتاه‌تر است:</span>
                       <div className="grid grid-cols-3 gap-1 rounded-xl bg-black/40 p-1">
                         {TAIL_REPEAT_OPTIONS.map(({ key, label, Icon }) => (
                           <button
@@ -1152,13 +1087,13 @@ export function SidebarControls({
                             type="button"
                             disabled={disabled}
                             onClick={() => onVideoTailRepeatChange(key)}
-                            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10px] font-semibold transition ${
+                            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition ${
                               videoTailRepeat === key
                                 ? 'bg-sky-500 text-zinc-950'
                                 : 'text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
-                            <Icon className="h-3 w-3" />
+                            <Icon className="h-3.5 w-3.5" />
                             <span>{label}</span>
                           </button>
                         ))}
@@ -1171,25 +1106,90 @@ export function SidebarControls({
                           type="button"
                           disabled={disabled}
                           onClick={() => onAutoFillVideo(false)}
-                          className="rounded-xl bg-sky-500 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-sky-400"
+                          className="min-h-[40px] rounded-xl bg-sky-500 py-2 text-xs font-semibold text-zinc-950 hover:bg-sky-400"
                         >
-                          کپی تا پایان آهنگ
+                          کپی تا پایان
                         </button>
                         <button
                           type="button"
                           disabled={disabled}
                           onClick={() => onAutoFillVideo(true)}
-                          className="rounded-xl border border-sky-400/40 bg-sky-500/15 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                          className="min-h-[40px] rounded-xl border border-sky-400/40 bg-sky-500/15 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
                         >
-                          بومرنگ تا پایان
+                          بومرنگ
                         </button>
                       </div>
                     )}
                   </div>
 
-                  <p className="text-[10px] text-zinc-500">
-                    صدای اصلی کلیپ ویدیویی خودکار قطع می‌شود تا آهنگ شما تمیز بماند. ({videoClips.length} کلیپ در تایم‌لاین)
-                  </p>
+                  {/* Secondary clip timing collapsed */}
+                  {(maxFadeIn > 0 || maxStartOffset > 0.5) && (
+                    <details className="studio-accordion rounded-xl border border-white/[0.06] bg-black/25">
+                      <summary className="flex min-h-[38px] items-center justify-between px-3 py-2 text-xs font-medium text-zinc-400 hover:text-zinc-200">
+                        <span>تنظیمات بیشتر کلیپ</span>
+                        <ChevronLeft className="accordion-chevron h-3.5 w-3.5" />
+                      </summary>
+                      <div className="space-y-3 border-t border-white/[0.06] px-3 py-3">
+                        <SliderRow
+                          label="سرعت دقیق"
+                          valueLabel={`${selectedItem.playbackRate.toFixed(2)}×`}
+                          value={selectedItem.playbackRate}
+                          min={0.25}
+                          max={2.5}
+                          step={0.05}
+                          disabled={disabled}
+                          onChange={(playbackRate) =>
+                            onUpdateClip(selectedItem.clip.id, { playbackRate })
+                          }
+                        />
+                        {maxFadeIn > 0 && (
+                          <SliderRow
+                            label="فید نرم"
+                            valueLabel={
+                              selectedItem.clip.crossfadeIn > 0.02
+                                ? `${selectedItem.clip.crossfadeIn.toFixed(2)}s`
+                                : 'خاموش'
+                            }
+                            value={Math.min(selectedItem.clip.crossfadeIn, maxFadeIn)}
+                            min={0}
+                            max={maxFadeIn}
+                            step={0.05}
+                            disabled={disabled}
+                            onChange={(crossfadeIn) =>
+                              onUpdateClip(selectedItem.clip.id, { crossfadeIn })
+                            }
+                          />
+                        )}
+                        {maxStartOffset > 0.5 && (
+                          <div className="space-y-1.5">
+                            <SliderRow
+                              label="شروع روی آهنگ"
+                              valueLabel={
+                                videoStartOffset > 0.05
+                                  ? formatTimeDisplay(videoStartOffset, true)
+                                  : '00:00'
+                              }
+                              value={Math.min(videoStartOffset, maxStartOffset)}
+                              min={0}
+                              max={maxStartOffset}
+                              step={0.2}
+                              disabled={disabled}
+                              onChange={onVideoStartOffsetChange}
+                            />
+                            {songTrimStart > 0.1 && Math.abs(videoStartOffset - songTrimStart) > 0.1 && (
+                              <button
+                                type="button"
+                                onClick={() => onVideoStartOffsetChange(Number(songTrimStart.toFixed(2)))}
+                                className="text-[11px] font-medium text-sky-300 hover:underline"
+                              >
+                                همتراز با شروع آهنگ
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                  )}
                 </div>
               )}
             </>
@@ -1214,12 +1214,10 @@ export function SidebarControls({
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-semibold text-zinc-100">
-                    {backgroundInfo ? backgroundInfo.name : 'انتخاب عکس یا ویدیو'}
+                    {backgroundInfo ? backgroundInfo.name : 'انتخاب عکس'}
                   </div>
                   <div className="mt-0.5 text-[11px] text-zinc-400">
-                    {backgroundInfo?.isDemo
-                      ? 'تصویر دمو (برای تغییر کلیک کنید)'
-                      : 'JPG, PNG, WebP, GIF یا فرمت‌های ویدیویی'}
+                    {backgroundInfo?.isDemo ? 'دمو • تغییر' : 'JPG, PNG, WebP'}
                   </div>
                 </div>
               </button>
@@ -1228,8 +1226,8 @@ export function SidebarControls({
                   type="button"
                   disabled={disabled}
                   onClick={onBackgroundRemove}
-                  title="حذف تصویر پس‌زمینه"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                  aria-label="حذف تصویر"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -1238,17 +1236,12 @@ export function SidebarControls({
           )}
         </section>
 
-        {/* Visual Adjustments (always full-screen edge-to-edge) */}
+        {/* Visual Adjustments */}
         <section className="space-y-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-zinc-200">تنظیمات تصویر و افکت</h3>
-            <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-              تمام‌صفحه
-            </span>
-          </div>
+          <h3 className="text-xs font-semibold text-zinc-200">تنظیمات تصویر</h3>
 
           <SliderRow
-            label="تیرگی پس‌زمینه (برای خوانایی متن)"
+            label="تیرگی"
             valueLabel={`${backgroundConfig.dim}%`}
             value={backgroundConfig.dim}
             min={0}
@@ -1258,7 +1251,7 @@ export function SidebarControls({
           />
 
           <SliderRow
-            label="محو کردن پس‌زمینه (Blur)"
+            label="محو (Blur)"
             valueLabel={`${backgroundConfig.blur}px`}
             value={backgroundConfig.blur}
             min={0}
@@ -1267,19 +1260,6 @@ export function SidebarControls({
             onChange={(blur) => onBackgroundConfigChange({ blur })}
           />
         </section>
-
-        {onNextStep && (
-          <div className="mt-auto pt-1">
-            <button
-              type="button"
-              onClick={onNextStep}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
-            >
-              مرحله بعد: افزودن متن و زیرنویس
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
       </div>
     );
   }
@@ -1291,13 +1271,13 @@ export function SidebarControls({
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
             <Palette className="h-4 w-4 text-sky-400" />
-            قالب‌های آماده فونت و ظاهر
+            قالب آماده
           </h2>
           <button
             type="button"
             disabled={disabled}
             onClick={onResetPositions}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100"
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100"
           >
             <RotateCcw className="h-3 w-3" />
             بازنشانی مکان

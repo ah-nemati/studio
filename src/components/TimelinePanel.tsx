@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowLeftRight,
   ArrowRight,
   Copy,
   Film,
@@ -386,20 +385,20 @@ export function TimelinePanel({
       />
 
       {/* Main Transport Controls Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             disabled={!hasAudio || isExporting}
             onClick={onTogglePlayPause}
             title={isPlaying ? 'توقف (Space)' : 'پخش (Space)'}
             aria-label={isPlaying ? 'توقف پخش' : 'پخش آهنگ'}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 shadow-md shadow-black/40 transition hover:scale-105 hover:bg-sky-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 shadow-md shadow-black/40 transition hover:bg-sky-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9"
           >
             {isPlaying ? (
-              <Pause className="h-4 w-4 fill-current" />
+              <Pause className="h-4.5 w-4.5 fill-current sm:h-4 sm:w-4" />
             ) : (
-              <Play className="ml-0.5 h-4 w-4 fill-current" />
+              <Play className="ml-0.5 h-4.5 w-4.5 fill-current sm:h-4 sm:w-4" />
             )}
           </button>
 
@@ -409,18 +408,18 @@ export function TimelinePanel({
             onClick={() => onSeek(hasCustomTrim ? trimStart : 0)}
             title="برگشت به ابتدای بازه"
             aria-label="برگشت به ابتدا"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40 sm:h-8 sm:w-8 sm:rounded-lg"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
           </button>
 
           <div
             dir="ltr"
-            className="font-latin-mono flex items-baseline gap-1 rounded-lg bg-black/40 px-2.5 py-1 text-xs tabular-nums"
+            className="font-latin-mono flex shrink-0 items-baseline gap-1 rounded-lg bg-black/40 px-2 py-1 text-xs tabular-nums"
           >
-            <span className="font-semibold text-white">{formatTimeDisplay(currentTime, true)}</span>
+            <span className="font-semibold text-white">{formatTimeDisplay(currentTime)}</span>
             <span className="text-zinc-600">/</span>
-            <span className="text-zinc-400">{formatTimeDisplay(safeDuration, true)}</span>
+            <span className="text-zinc-400">{formatTimeDisplay(safeDuration)}</span>
           </div>
 
           <button
@@ -428,17 +427,16 @@ export function TimelinePanel({
             disabled={!hasAudio || isExporting}
             onClick={onToggleTrimOpen}
             aria-pressed={isTrimOpen}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:opacity-40 ${
+            className={`inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 sm:min-h-0 sm:rounded-lg sm:py-1 ${
               isTrimOpen || hasCustomTrim
                 ? 'border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
                 : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white'
             }`}
           >
             <Scissors className="h-3.5 w-3.5" />
-            <span>
-              {hasCustomTrim
-                ? `بازه آهنگ: ${songClipDuration.toFixed(1)}s`
-                : 'انتخاب بازه آهنگ'}
+            <span className="sm:hidden">{hasCustomTrim ? `${songClipDuration.toFixed(0)}s` : 'بازه'}</span>
+            <span className="hidden sm:inline">
+              {hasCustomTrim ? `بازه: ${songClipDuration.toFixed(1)}s` : 'بازه آهنگ'}
             </span>
           </button>
         </div>
@@ -494,13 +492,11 @@ export function TimelinePanel({
         </div>
       </div>
 
-      {/* Expandable Audio Range Toolbar (از کجا تا کجای آهنگ) */}
+      {/* Expandable Audio Range Toolbar */}
       {isTrimOpen && hasAudio && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-amber-500/[0.045] px-4 py-1.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-amber-300">بازه استفاده از آهنگ:</span>
-
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-amber-500/[0.045] px-3 py-2 text-xs sm:px-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-1">
               <span className="text-[11px] text-zinc-400">از</span>
               <span dir="ltr" className="font-latin-mono text-[11px] font-medium text-zinc-100">
                 {formatTimeDisplay(trimStart, true)}
@@ -512,13 +508,13 @@ export function TimelinePanel({
                   const s = Math.max(0, Math.min(trimEnd - MIN_SONG_RANGE_SEC, currentTime));
                   onTrimRangeChange({ start: Number(s.toFixed(2)), end: trimEnd });
                 }}
-                className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-200 transition hover:bg-amber-400 hover:text-zinc-950"
+                className="min-h-[30px] rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 transition hover:bg-amber-400 hover:text-zinc-950"
               >
                 اینجا
               </button>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-0.5">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-1">
               <span className="text-[11px] text-zinc-400">تا</span>
               <span dir="ltr" className="font-latin-mono text-[11px] font-medium text-zinc-100">
                 {formatTimeDisplay(trimEnd, true)}
@@ -530,15 +526,11 @@ export function TimelinePanel({
                   const e = Math.min(safeDuration, Math.max(trimStart + MIN_SONG_RANGE_SEC, currentTime));
                   onTrimRangeChange({ start: trimStart, end: Number(e.toFixed(2)) });
                 }}
-                className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-200 transition hover:bg-amber-400 hover:text-zinc-950"
+                className="min-h-[30px] rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 transition hover:bg-amber-400 hover:text-zinc-950"
               >
                 اینجا
               </button>
             </div>
-
-            <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
-              طول خروجی: <span dir="ltr" className="font-latin-mono">{songClipDuration.toFixed(1)}s</span>
-            </span>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -546,7 +538,7 @@ export function TimelinePanel({
               type="button"
               disabled={isExporting}
               onClick={isPreviewingCut ? onStopPreviewCut : onPreviewCut}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                 isPreviewingCut
                   ? 'bg-amber-400 text-zinc-950'
                   : 'border border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
@@ -560,7 +552,7 @@ export function TimelinePanel({
               ) : (
                 <>
                   <Play className="h-3 w-3 fill-current" />
-                  پخش این بازه
+                  پخش
                 </>
               )}
             </button>
@@ -570,7 +562,7 @@ export function TimelinePanel({
                 type="button"
                 disabled={isExporting}
                 onClick={onResetTrim}
-                className="rounded-lg px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100"
+                className="min-h-[34px] rounded-lg px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100"
               >
                 کل آهنگ
               </button>
@@ -579,18 +571,16 @@ export function TimelinePanel({
         </div>
       )}
 
-      {/* Selected Video Clip Action Strip (always shown when clips exist) */}
+      {/* Selected Video Clip Action Strip (single swipeable row on mobile) */}
       {hasVideoClips && videoLayout.items.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-sky-500/[0.04] px-4 py-1.5 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-sky-500/[0.04] px-3 py-1.5 text-xs whitespace-nowrap sm:flex-wrap sm:justify-between sm:px-4">
+          <div className="flex shrink-0 items-center gap-1.5">
             {selectedLayoutItem && (
               <>
-                <span className="ml-1 text-[11px] font-semibold text-sky-300">
-                  کلیپ #{selectedLayoutItem.clipIndex + 1}
-                  <span dir="ltr" className="font-latin-mono mr-1.5 font-normal text-zinc-400">
-                    {formatTimeDisplay(selectedLayoutItem.timelineStart, true)}→
-                    {formatTimeDisplay(selectedLayoutItem.timelineEnd, true)} (
-                    {selectedLayoutItem.timelineDuration.toFixed(1)}s)
+                <span className="text-[11px] font-semibold text-sky-300">
+                  #{selectedLayoutItem.clipIndex + 1}
+                  <span dir="ltr" className="font-latin-mono mr-1 font-normal text-zinc-400">
+                    {selectedLayoutItem.timelineDuration.toFixed(1)}s
                   </span>
                 </span>
 
@@ -598,32 +588,19 @@ export function TimelinePanel({
                   type="button"
                   disabled={isExporting}
                   onClick={() => onDuplicateClip(selectedLayoutItem.clip.id, false)}
-                  title="ساخت یک کپی از این کلیپ (Ctrl+D)"
-                  className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-40"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-40 sm:min-h-0"
                 >
-                  <Copy className="h-3 w-3" />
+                  <Copy className="h-3.5 w-3.5" />
                   کپی
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() => onDuplicateClip(selectedLayoutItem.clip.id, true)}
-                  title="کپی معکوس (رفت‌وبرگشتی بدون پرش)"
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-2 py-1 text-[11px] font-medium text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-40"
-                >
-                  <ArrowLeftRight className="h-3 w-3" />
-                  کپی معکوس
                 </button>
 
                 <button
                   type="button"
                   disabled={isExporting || !canSplitAtPlayhead}
                   onClick={onSplitClipAtPlayhead}
-                  title="برش کلیپ در محل مکان‌نما (S)"
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-200 transition hover:bg-white/10 disabled:opacity-35"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-200 transition hover:bg-white/10 disabled:opacity-35 sm:min-h-0"
                 >
-                  <Scissors className="h-3 w-3" />
+                  <Scissors className="h-3.5 w-3.5" />
                   برش
                 </button>
 
@@ -631,15 +608,14 @@ export function TimelinePanel({
                   type="button"
                   disabled={isExporting}
                   onClick={() => onToggleClipReverse(selectedLayoutItem.clip.id)}
-                  title="پخش معکوس این کلیپ"
                   aria-pressed={selectedLayoutItem.clip.direction === 'reverse'}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-40 ${
+                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] transition disabled:opacity-40 sm:min-h-0 ${
                     selectedLayoutItem.clip.direction === 'reverse'
                       ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
                       : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10'
                   }`}
                 >
-                  <RotateCcw className="h-3 w-3" />
+                  <RotateCcw className="h-3.5 w-3.5" />
                   معکوس
                 </button>
 
@@ -648,8 +624,7 @@ export function TimelinePanel({
                     type="button"
                     disabled={isExporting}
                     onClick={() => onTrimClipEdges(selectedLayoutItem.clip.id, { gapBefore: 0 })}
-                    title="چسباندن این کلیپ به کلیپ قبلی"
-                    className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
+                    className="min-h-[36px] rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25 sm:min-h-0"
                   >
                     چسباندن
                   </button>
@@ -661,10 +636,10 @@ export function TimelinePanel({
                       type="button"
                       disabled={isExporting || selectedLayoutItem.clipIndex === 0}
                       onClick={() => onMoveClip(selectedLayoutItem.clip.id, -1)}
-                      title="انتقال به چپ (زودتر)"
-                      className="rounded p-1 text-zinc-300 hover:bg-white/10 disabled:opacity-30"
+                      aria-label="جابجایی به چپ"
+                      className="flex h-8 w-8 items-center justify-center rounded text-zinc-300 hover:bg-white/10 disabled:opacity-30 sm:h-6 sm:w-6"
                     >
-                      <ArrowLeft className="h-3 w-3" />
+                      <ArrowLeft className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
@@ -673,10 +648,10 @@ export function TimelinePanel({
                         selectedLayoutItem.clipIndex >= videoLayout.items.length - 1
                       }
                       onClick={() => onMoveClip(selectedLayoutItem.clip.id, 1)}
-                      title="انتقال به راست (دیرتر)"
-                      className="rounded p-1 text-zinc-300 hover:bg-white/10 disabled:opacity-30"
+                      aria-label="جابجایی به راست"
+                      className="flex h-8 w-8 items-center justify-center rounded text-zinc-300 hover:bg-white/10 disabled:opacity-30 sm:h-6 sm:w-6"
                     >
-                      <ArrowRight className="h-3 w-3" />
+                      <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}
@@ -685,10 +660,9 @@ export function TimelinePanel({
                   type="button"
                   disabled={isExporting}
                   onClick={() => videoFileInputRef.current?.click()}
-                  title="افزودن ویدیو جدید به تایم‌لاین"
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/10 sm:min-h-0"
                 >
-                  <Plus className="h-3 w-3 text-sky-400" />
+                  <Plus className="h-3.5 w-3.5 text-sky-400" />
                   ویدیو
                 </button>
 
@@ -697,68 +671,61 @@ export function TimelinePanel({
                     type="button"
                     disabled={isExporting}
                     onClick={() => onDeleteClip(selectedLayoutItem.clip.id)}
-                    title="حذف این کلیپ (Delete)"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                    aria-label="حذف کلیپ"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40 sm:h-7 sm:w-7"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   </button>
                 )}
               </>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {!videoCoverage.isCovered && videoTailRepeat === 'hold' ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!videoCoverage.isCovered && videoTailRepeat === 'hold' && (
               <>
-                <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                  {videoCoverage.summaryLabel}
-                </span>
                 <button
                   type="button"
                   disabled={isExporting}
                   onClick={() => onAutoFillVideo(false)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:opacity-40"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:opacity-40 sm:min-h-0"
                 >
-                  <Repeat className="h-3 w-3" />
+                  <Repeat className="h-3.5 w-3.5" />
                   تکرار تا پایان
                 </button>
                 <button
                   type="button"
                   disabled={isExporting}
                   onClick={() => onAutoFillVideo(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-40"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-40 sm:min-h-0"
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Sparkles className="h-3.5 w-3.5" />
                   بومرنگ
                 </button>
               </>
-            ) : (
-              <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                {videoCoverage.summaryLabel}
-              </span>
             )}
           </div>
         </div>
       )}
 
       {/* Always-Visible 3-Track Visual Timeline (runs strictly LTR for standard video editing) */}
-      <div className="flex items-stretch px-3 py-2.5" dir="ltr">
+      <div className="flex items-stretch px-2.5 py-2 sm:px-3 sm:py-2.5" dir="ltr">
         {/* Track Labels Column */}
         <div
-          className="flex w-16 shrink-0 flex-col justify-start gap-1.5 pt-4 pr-2 text-[10px] font-medium text-zinc-500"
+          className="flex w-12 shrink-0 flex-col justify-start gap-1.5 pt-4 pr-1.5 text-[10px] font-medium text-zinc-500 sm:w-16 sm:pr-2"
           dir="rtl"
         >
           <div className="flex h-8 items-center gap-1 text-amber-300/90">
             <Music className="h-3 w-3 shrink-0" />
-            <span>آهنگ</span>
+            <span className="truncate">آهنگ</span>
           </div>
           <div className="flex h-11 items-center gap-1 text-sky-300/90">
             <Film className="h-3 w-3 shrink-0" />
-            <span>ویدیو</span>
+            <span className="truncate">ویدیو</span>
           </div>
           <div className="flex h-5 items-center gap-1 text-purple-300/90">
             <Type className="h-3 w-3 shrink-0" />
-            <span>متن</span>
+            <span className="truncate">متن</span>
           </div>
         </div>
 
@@ -785,10 +752,13 @@ export function TimelinePanel({
             >
               {ticks.map((t, i) => {
                 const pct = safeDuration > 0 ? (t / safeDuration) * 100 : 0;
+                const hideOnTiny = zoom === 1 && i > 0 && i < ticks.length - 1 && i % 2 === 1;
                 return (
                   <span
                     key={i}
-                    className="font-latin-mono pointer-events-none absolute top-0 -translate-x-1/2 text-[9px] text-zinc-500 first:translate-x-0 last:-translate-x-full"
+                    className={`font-latin-mono pointer-events-none absolute top-0 -translate-x-1/2 text-[9px] text-zinc-500 first:translate-x-0 last:-translate-x-full ${
+                      hideOnTiny ? 'hidden sm:inline' : ''
+                    }`}
                     style={{ left: `${pct}%` }}
                   >
                     {formatTimeDisplay(t)}
@@ -845,7 +815,7 @@ export function TimelinePanel({
                     aria-label="شروع بازه آهنگ"
                     title="بکشید تا شروع آهنگ مشخص شود"
                     style={{ left: `${trimStartPct}%` }}
-                    className="absolute inset-y-0 z-20 flex w-2.5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-l bg-amber-400 text-zinc-950 shadow hover:bg-amber-300"
+                    className="absolute inset-y-0 z-20 flex w-4 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-l bg-amber-400 text-zinc-950 shadow after:absolute after:-inset-x-2 after:inset-y-0 hover:bg-amber-300 sm:w-2.5"
                   >
                     <span className="h-3.5 w-0.5 rounded-full bg-zinc-950/75" />
                   </button>
@@ -859,14 +829,14 @@ export function TimelinePanel({
                     aria-label="پایان بازه آهنگ"
                     title="بکشید تا پایان آهنگ مشخص شود"
                     style={{ left: `${trimEndPct}%` }}
-                    className="absolute inset-y-0 z-20 flex w-2.5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-r bg-amber-400 text-zinc-950 shadow hover:bg-amber-300"
+                    className="absolute inset-y-0 z-20 flex w-4 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-r bg-amber-400 text-zinc-950 shadow after:absolute after:-inset-x-2 after:inset-y-0 hover:bg-amber-300 sm:w-2.5"
                   >
                     <span className="h-3.5 w-0.5 rounded-full bg-zinc-950/75" />
                   </button>
                 )}
               </div>
 
-              {/* Row 2: Always-Visible Video Clips Timeline (Drag, Trim, Extend, Reorder, Copy, Drop Upload) */}
+              {/* Row 2: Always-Visible Video Clips Timeline */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -886,16 +856,10 @@ export function TimelinePanel({
                     disabled={isExporting}
                     onClick={() => videoFileInputRef.current?.click()}
                     dir="rtl"
-                    className="flex h-full w-full items-center justify-center gap-2 border border-dashed border-sky-400/25 rounded-lg text-[11px] font-medium text-sky-300/85 transition hover:border-sky-400/60 hover:bg-sky-500/[0.07] hover:text-sky-200 disabled:opacity-40"
+                    className="flex h-full w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-sky-400/25 px-2 text-xs font-medium text-sky-300/90 transition hover:border-sky-400/60 hover:bg-sky-500/[0.07] hover:text-sky-200 disabled:opacity-40"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>
-                      افزودن ویدیو یا GIF به تایم‌لاین (
-                      <span dir="ltr" className="font-latin-mono text-[10px]">
-                        MP4, WebM, MOV, MKV, GIF
-                      </span>
-                      ) — برای جابجایی، برش و کپی
-                    </span>
+                    <Plus className="h-4 w-4 shrink-0" />
+                    <span className="truncate">افزودن ویدیو یا GIF</span>
                   </button>
                 ) : (
                   <>
@@ -1046,7 +1010,7 @@ export function TimelinePanel({
                                   e,
                                 );
                               }}
-                              className={`absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center transition ${
+                              className={`absolute inset-y-0 left-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center transition after:absolute after:-inset-x-2 after:inset-y-0 sm:w-2.5 ${
                                 isSelected
                                   ? 'bg-sky-300/85 hover:bg-sky-200'
                                   : 'bg-white/0 group-hover:bg-white/35'
@@ -1077,7 +1041,7 @@ export function TimelinePanel({
                                   e,
                                 );
                               }}
-                              className={`absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center transition ${
+                              className={`absolute inset-y-0 right-0 z-20 flex w-4 cursor-ew-resize touch-none items-center justify-center transition after:absolute after:-inset-x-2 after:inset-y-0 sm:w-2.5 ${
                                 isSelected
                                   ? 'bg-sky-300/85 hover:bg-sky-200'
                                   : 'bg-white/0 group-hover:bg-white/35'
@@ -1155,10 +1119,10 @@ export function TimelinePanel({
 
               {/* Continuous Vertical Playhead Line */}
               <div
-                className="pointer-events-none absolute -top-4 bottom-0 z-30 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)]"
+                className="pointer-events-none absolute -top-1 bottom-0 z-30 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)]"
                 style={{ left: `${progressPct}%` }}
               >
-                <span className="absolute -top-0.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full border-2 border-[#0c0d13] bg-white shadow" />
+                <span className="absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full border-2 border-[#0c0d13] bg-white shadow" />
               </div>
             </div>
           </div>

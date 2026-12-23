@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   Clock,
   Copy,
   Download,
@@ -110,7 +109,7 @@ export function SubtitleEditor({
   onDeleteOverlay,
   onSelectOverlay,
   onSeekToTime,
-  onNextStep,
+  onNextStep: _onNextStep,
 }: SubtitleEditorProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>('translation');
   const [editMode, setEditMode] = useState<SubtitleEditMode>('visual');
@@ -306,13 +305,13 @@ export function SubtitleEditor({
           role="tab"
           aria-selected={activeTab === 'original'}
           onClick={() => setActiveTab('original')}
-          className={`flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+          className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
             activeTab === 'original'
               ? 'bg-sky-500/20 text-sky-300 shadow-sm'
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          <span>متن اصلی</span>
+          <span>اصلی</span>
           <span className="font-latin-mono rounded-full bg-black/30 px-1.5 text-[10px]">
             {originalParsed.cues.length}
           </span>
@@ -323,13 +322,13 @@ export function SubtitleEditor({
           role="tab"
           aria-selected={activeTab === 'translation'}
           onClick={() => setActiveTab('translation')}
-          className={`flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+          className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
             activeTab === 'translation'
               ? 'bg-amber-500/20 text-amber-300 shadow-sm'
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          <span>ترجمه فارسی</span>
+          <span>فارسی</span>
           <span className="font-latin-mono rounded-full bg-black/30 px-1.5 text-[10px]">
             {translationParsed.cues.length}
           </span>
@@ -340,13 +339,13 @@ export function SubtitleEditor({
           role="tab"
           aria-selected={activeTab === 'overlays'}
           onClick={() => setActiveTab('overlays')}
-          className={`flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+          className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
             activeTab === 'overlays'
               ? 'bg-purple-500/20 text-purple-300 shadow-sm'
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          <span>متن آزاد</span>
+          <span>آزاد</span>
           <span className="font-latin-mono rounded-full bg-black/30 px-1.5 text-[10px]">
             {textOverlays.length}
           </span>
@@ -355,56 +354,51 @@ export function SubtitleEditor({
 
       {/* Custom Text Overlays Tab */}
       {isOverlayTab ? (
-        <div className="mt-3.5 flex min-h-0 flex-1 flex-col gap-3">
-          <div className="space-y-2">
-            <span className="block text-[11px] font-medium text-zinc-400">
-              افزودن سریع عنوان، خواننده یا واترمارک روی ویدیو:
-            </span>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => addStarterOverlay('title')}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-purple-400/35 bg-purple-500/12 px-2.5 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/20 disabled:opacity-40"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                عنوان آهنگ
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => addStarterOverlay('artist')}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
-              >
-                <Plus className="h-3.5 w-3.5 text-amber-300" />
-                نام خواننده
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => addStarterOverlay('watermark')}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
-              >
-                <Type className="h-3.5 w-3.5 text-sky-300" />
-                واترمارک @id
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => addStarterOverlay('custom')}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-purple-300" />
-                متن زمان‌دار
-              </button>
-            </div>
+        <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => addStarterOverlay('title')}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-purple-400/35 bg-purple-500/12 px-2.5 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/20 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              عنوان
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => addStarterOverlay('artist')}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5 text-amber-300" />
+              خواننده
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => addStarterOverlay('watermark')}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
+            >
+              <Type className="h-3.5 w-3.5 text-sky-300" />
+              واترمارک
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => addStarterOverlay('custom')}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-purple-300" />
+              متن زمان‌دار
+            </button>
           </div>
 
           <div className="studio-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto pl-0.5">
             {textOverlays.length === 0 ? (
-              <div className="flex h-36 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 px-4 text-center text-xs text-zinc-500">
-                <Type className="h-6 w-6 text-zinc-600" />
-                <span>هنوز متن آزادی اضافه نکرده‌اید. روی یکی از دکمه‌های بالا بزنید.</span>
+              <div className="flex h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-white/10 px-4 text-center text-xs text-zinc-500">
+                <Type className="h-5 w-5 text-zinc-600" />
+                <span>یکی از گزینه‌های بالا را بزنید</span>
               </div>
             ) : (
               textOverlays.map((ov, idx) => {
@@ -470,8 +464,8 @@ export function SubtitleEditor({
                       rows={2}
                       dir={isRTL ? 'rtl' : 'ltr'}
                       onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                      placeholder="متن خود را بنویسید…"
-                      className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0c10] px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 focus:border-purple-400 focus:outline-none"
+                      placeholder="متن…"
+                      className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0c10] px-3 py-2 text-base text-zinc-100 placeholder-zinc-600 focus:border-purple-400 focus:outline-none sm:text-xs"
                     />
 
                     {/* Timing Switch */}
@@ -595,105 +589,143 @@ export function SubtitleEditor({
             isDragOver ? 'ring-2 ring-sky-400/60' : ''
           }`}
         >
-          {/* Mode & File Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="inline-flex items-center gap-0.5 rounded-lg bg-black/40 p-0.5">
-              <button
-                type="button"
-                onClick={() => setEditMode('visual')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                  editMode === 'visual'
-                    ? 'bg-white/15 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <List className="h-3 w-3" />
-                ساده
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditMode('raw')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                  editMode === 'raw'
-                    ? 'bg-white/15 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <FileCode2 className="h-3 w-3" />
-                فایل SRT
-              </button>
-            </div>
+          {/* Primary Simple Action Row */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".srt,.vtt,.lrc,text/plain"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleFileRead(file);
+              e.target.value = '';
+            }}
+          />
 
-            <div className="flex items-center gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".srt,.vtt,.lrc,text/plain"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleFileRead(file);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => fileInputRef.current?.click()}
-                title="وارد کردن فایل زیرنویس .srt / .vtt / .lrc"
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-medium text-zinc-200 hover:border-sky-400/50 hover:bg-white/[0.08] disabled:opacity-40"
-              >
-                <Upload className="h-3 w-3 text-sky-400" />
-                آپلود
-              </button>
-              {currentParsed.cues.length > 0 && (
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() =>
-                    downloadSrtFile(
-                      currentParsed.cues,
-                      isTranslation ? 'persian-subtitle.srt' : 'original-lyrics.srt',
-                    )
-                  }
-                  title="دانلود فایل SRT"
-                  className="inline-flex items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/[0.08] disabled:opacity-40"
-                >
-                  <Download className="h-3 w-3" />
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={disabled || !currentRaw.trim()}
-                onClick={() => updateCurrentTrackRaw('')}
-                title="پاک کردن کل متن این لاین"
-                className="inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-rose-400 disabled:opacity-35"
-              >
-                <Eraser className="h-3.5 w-3.5" />
-              </button>
-            </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={handleAddCueAtPlayhead}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2 py-2 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              خط جدید
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setEditMode('visual');
+                setShowPlainPaste((p) => !p);
+              }}
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-medium transition disabled:opacity-40 ${
+                showPlainPaste
+                  ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                  : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              متن خام
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-2 text-[11px] font-medium text-zinc-200 hover:border-sky-400/50 hover:bg-white/[0.08] disabled:opacity-40"
+            >
+              <Upload className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              آپلود SRT
+            </button>
           </div>
 
-          {/* Direction Selector */}
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-zinc-500">جهت نوشتار:</span>
-            <div className="flex gap-1 rounded-lg bg-black/35 p-0.5">
-              {DIRECTION_OPTIONS.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => onDirectionChange(trackKey, opt.key)}
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
-                    currentDirection === opt.key
-                      ? 'bg-white/15 text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          {/* Secondary Subtitle Tools (collapsed to keep UI calm) */}
+          <details className="studio-accordion rounded-xl border border-white/[0.06] bg-black/25">
+            <summary className="flex min-h-[38px] items-center justify-between px-3 py-1.5 text-[11px] font-medium text-zinc-400 hover:text-zinc-200">
+              <span>ابزار بیشتر (ویرایش SRT، جهت، دانلود)</span>
+              <span className="font-latin-mono text-[10px] text-zinc-500">
+                {editMode === 'raw' ? 'SRT' : 'ساده'}
+              </span>
+            </summary>
+            <div className="space-y-2.5 border-t border-white/[0.06] p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="inline-flex items-center gap-0.5 rounded-lg bg-black/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditMode('visual')}
+                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      editMode === 'visual'
+                        ? 'bg-white/15 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <List className="h-3 w-3" />
+                    ساده
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditMode('raw')}
+                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      editMode === 'raw'
+                        ? 'bg-white/15 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <FileCode2 className="h-3 w-3" />
+                    کد SRT
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {currentParsed.cues.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        downloadSrtFile(
+                          currentParsed.cues,
+                          isTranslation ? 'persian-subtitle.srt' : 'original-lyrics.srt',
+                        )
+                      }
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-[11px] text-zinc-200 hover:bg-white/[0.08]"
+                    >
+                      <Download className="h-3 w-3" />
+                      دانلود
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={disabled || !currentRaw.trim()}
+                    onClick={() => updateCurrentTrackRaw('')}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] text-rose-300 hover:bg-rose-500/15 disabled:opacity-35"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    پاک همه
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-zinc-500">جهت:</span>
+                <div className="flex gap-1 rounded-lg bg-black/35 p-0.5">
+                  {DIRECTION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => onDirectionChange(trackKey, opt.key)}
+                      className={`min-h-[30px] rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
+                        currentDirection === opt.key
+                          ? 'bg-white/15 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
+          </details>
 
           {currentParsed.warnings.length > 0 && (
             <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
@@ -710,62 +742,29 @@ export function SubtitleEditor({
                 onChange={(e) => updateCurrentTrackRaw(e.target.value)}
                 dir={isTranslation ? 'rtl' : 'ltr'}
                 spellCheck={false}
-                placeholder={
-                  isTranslation
-                    ? 'فایل SRT / VTT / LRC را بکشید یا اینجا پیست کنید...'
-                    : 'Paste timed .SRT, .VTT, or .LRC lyrics here...'
-                }
-                className={`studio-scroll min-h-[160px] flex-1 resize-none rounded-xl border border-white/10 bg-[#0b0c10] p-3 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-sky-500 focus:outline-none disabled:opacity-50 ${
+                placeholder={isTranslation ? 'متن SRT / VTT / LRC...' : 'Paste .SRT / .VTT / .LRC...'}
+                className={`studio-scroll min-h-[160px] flex-1 resize-none rounded-xl border border-white/10 bg-[#0b0c10] p-3 text-base leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-sky-500 focus:outline-none disabled:opacity-50 sm:text-xs ${
                   isTranslation ? 'text-right' : 'font-latin-mono text-left'
                 }`}
               />
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col gap-2">
-              {/* Quick Actions for Simple Visual Subtitle Editing */}
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={handleAddCueAtPlayhead}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2.5 py-2 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-40"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  افزودن خط اینجا
-                </button>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => setShowPlainPaste((p) => !p)}
-                  className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-medium transition disabled:opacity-40 ${
-                    showPlainPaste
-                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                      : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                  }`}
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                  زمان‌بندی خودکار متن
-                </button>
-              </div>
-
               {showPlainPaste && (
                 <div className="space-y-2 rounded-xl border border-amber-400/30 bg-amber-500/[0.06] p-3">
-                  <p className="text-[11px] text-amber-100/90">
-                    متن ساده شعر یا زیرنویس را خط‌به‌خط پیست کنید تا خودکار روی بازه آهنگ ({formatTimeDisplay(rangeStart)} تا {formatTimeDisplay(rangeEnd)}) پخش شود:
-                  </p>
                   <textarea
                     value={plainDraft}
                     rows={4}
                     dir={isTranslation ? 'rtl' : 'auto'}
                     onChange={(e) => setPlainDraft(e.target.value)}
-                    placeholder={isTranslation ? 'خط اول زیرنویس...\nخط دوم زیرنویس...' : 'Line one...\nLine two...'}
-                    className="studio-scroll w-full resize-none rounded-lg border border-white/10 bg-[#0b0c10] p-2 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
+                    placeholder={isTranslation ? 'هر خط شعر در یک سطر...' : 'One lyric line per row...'}
+                    className="studio-scroll w-full resize-none rounded-lg border border-white/10 bg-[#0b0c10] p-2.5 text-base text-zinc-100 focus:border-amber-400 focus:outline-none sm:text-xs"
                   />
                   <div className="flex justify-end gap-1.5">
                     <button
                       type="button"
                       onClick={() => setShowPlainPaste(false)}
-                      className="rounded-lg px-2.5 py-1 text-[11px] text-zinc-400 hover:bg-white/5"
+                      className="min-h-[38px] rounded-lg px-3 py-1 text-xs text-zinc-400 hover:bg-white/5"
                     >
                       انصراف
                     </button>
@@ -773,7 +772,7 @@ export function SubtitleEditor({
                       type="button"
                       disabled={!plainDraft.trim()}
                       onClick={handleApplyPlainLyrics}
-                      className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
+                      className="min-h-[38px] rounded-lg bg-amber-400 px-3.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
                     >
                       ساخت زیرنویس
                     </button>
@@ -784,9 +783,9 @@ export function SubtitleEditor({
               {/* Scrollable Inline Cue Cards */}
               <div className="studio-scroll min-h-0 flex-1 space-y-2 overflow-y-auto pl-0.5">
                 {currentParsed.cues.length === 0 ? (
-                  <div className="flex h-32 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-white/10 px-4 text-center text-xs text-zinc-500">
+                  <div className="flex h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-white/10 px-4 text-center text-xs text-zinc-500">
                     <Clock className="h-5 w-5 text-zinc-600" />
-                    <span>هنوز زیرنویسی نیست. فایل آپلود کنید یا دکمه «افزودن خط اینجا» را بزنید.</span>
+                    <span>«خط جدید» یا «متن خام» را بزنید</span>
                   </div>
                 ) : (
                   currentParsed.cues.map((cue, idx) => {
@@ -836,14 +835,14 @@ export function SubtitleEditor({
                           disabled={disabled}
                           value={cue.text}
                           onChange={(e) => handleUpdateCue(idx, { text: e.target.value })}
-                          className={`w-full resize-none rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-1.5 text-xs leading-relaxed text-zinc-100 focus:border-sky-400 focus:outline-none ${
+                          className={`w-full resize-none rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-1.5 text-base leading-relaxed text-zinc-100 focus:border-sky-400 focus:outline-none sm:text-xs ${
                             lineRTL ? 'text-right' : 'text-left'
                           }`}
                         />
 
-                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                          <div className="flex items-center justify-between rounded-lg bg-black/35 px-1.5 py-1">
-                            <span className="text-zinc-500">شروع</span>
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div className="flex min-h-[38px] items-center justify-between rounded-lg bg-black/35 px-2 py-1">
+                            <span className="text-zinc-500">از</span>
                             <input
                               type="number"
                               step={0.1}
@@ -856,7 +855,7 @@ export function SubtitleEditor({
                                   startTime: Math.max(0, Number(e.target.value) || 0),
                                 })
                               }
-                              className="font-latin-mono w-12 bg-transparent text-center text-[10px] text-zinc-200 focus:outline-none"
+                              className="font-latin-mono w-12 bg-transparent text-center text-xs text-zinc-200 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -868,14 +867,14 @@ export function SubtitleEditor({
                                   ),
                                 })
                               }
-                              className="rounded bg-white/10 px-1 py-0.5 text-zinc-300 hover:bg-sky-400 hover:text-zinc-950"
+                              className="min-h-[30px] rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-sky-400 hover:text-zinc-950"
                             >
                               اینجا
                             </button>
                           </div>
 
-                          <div className="flex items-center justify-between rounded-lg bg-black/35 px-1.5 py-1">
-                            <span className="text-zinc-500">پایان</span>
+                          <div className="flex min-h-[38px] items-center justify-between rounded-lg bg-black/35 px-2 py-1">
+                            <span className="text-zinc-500">تا</span>
                             <input
                               type="number"
                               step={0.1}
@@ -888,7 +887,7 @@ export function SubtitleEditor({
                                   endTime: Math.max(cue.startTime + 0.2, Number(e.target.value) || 1),
                                 })
                               }
-                              className="font-latin-mono w-12 bg-transparent text-center text-[10px] text-zinc-200 focus:outline-none"
+                              className="font-latin-mono w-12 bg-transparent text-center text-xs text-zinc-200 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -900,7 +899,7 @@ export function SubtitleEditor({
                                   ),
                                 })
                               }
-                              className="rounded bg-white/10 px-1 py-0.5 text-zinc-300 hover:bg-amber-400 hover:text-zinc-950"
+                              className="min-h-[30px] rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-amber-400 hover:text-zinc-950"
                             >
                               اینجا
                             </button>
@@ -913,19 +912,6 @@ export function SubtitleEditor({
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {onNextStep && (
-        <div className="mt-3 pt-1">
-          <button
-            type="button"
-            onClick={onNextStep}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
-          >
-            مرحله بعد: انتخاب فونت و ظاهر
-            <ArrowRight className="h-3.5 w-3.5 rotate-180" />
-          </button>
         </div>
       )}
     </div>

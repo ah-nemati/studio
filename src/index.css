@@ -88,18 +88,52 @@
   accent-color: #38bdf8;
   --scrollbar-thumb: #71717a;
   --scrollbar-track: #111217;
+  --mobile-nav-h: 4rem;
+}
+
+html {
+  scroll-padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 1rem);
+  scroll-padding-top: calc(3.5rem + env(safe-area-inset-top, 0px));
 }
 
 html,
 body,
 #root {
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   padding: 0;
   font-family: 'Vazirmatn', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   background-color: #090a0e;
   color: #f4f4f5;
   line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+@media (min-width: 1024px) {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 ::selection {
@@ -184,6 +218,32 @@ input[type='range'].studio-slider::-moz-range-thumb {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
 }
 
+/* Bigger thumb-friendly slider hit targets on touch devices */
+@media (pointer: coarse) {
+  input[type='range'].studio-slider {
+    min-block-size: 36px;
+  }
+
+  input[type='range'].studio-slider::-webkit-slider-runnable-track {
+    height: 6px;
+  }
+
+  input[type='range'].studio-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-block-start: -8px;
+  }
+
+  input[type='range'].studio-slider::-moz-range-track {
+    height: 6px;
+  }
+
+  input[type='range'].studio-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}
+
 /* Native <details> collapsible panels with progressive-enhancement intrinsic slide animation */
 details.studio-accordion > summary {
   list-style: none;
@@ -219,15 +279,22 @@ details.studio-accordion:not([open])::details-content {
   }
 }
 
-/* Native modal <dialog> scroll containment & backdrop styling */
+/* Native modal <dialog> scroll containment & backdrop styling (bottom sheet on mobile) */
 dialog.studio-dialog {
-  margin: auto;
+  margin: auto auto 0;
   padding: 0;
   border: none;
   background: transparent;
-  max-width: min(92vw, 520px);
+  max-width: 100%;
   width: 100%;
   color: #f4f4f5;
+}
+
+@media (min-width: 640px) {
+  dialog.studio-dialog {
+    margin: auto;
+    max-width: min(92vw, 520px);
+  }
 }
 
 dialog.studio-dialog:modal {

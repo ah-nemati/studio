@@ -140,7 +140,7 @@ export function ExportModal({
       aria-labelledby={titleId}
       {...({ closedby: isActiveRender ? 'none' : 'closerequest' } as Record<string, string>)}
     >
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#12131a] shadow-2xl shadow-black/80">
+      <div className="max-h-[90dvh] overflow-y-auto rounded-t-3xl rounded-b-none border border-b-0 border-white/10 bg-[#12131a] pb-[env(safe-area-inset-bottom,0px)] shadow-2xl shadow-black/80 sm:rounded-2xl sm:border-b sm:pb-0">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div className="flex items-center gap-3">
@@ -205,10 +205,10 @@ export function ExportModal({
                   </div>
                   <div>
                     <div className="text-sm font-semibold text-white">
-                      خروجی واحد تمام‌صفحه (Full HD MP4)
+                      ویدیو تمام‌صفحه MP4
                     </div>
                     <div className="mt-0.5 text-[11px] text-zinc-300">
-                      نمایش کامل عکس/ویدیو با پس‌زمینهٔ محو • بدون برش و بدون حاشیه مشکی
+                      بدون برش و بدون حاشیه مشکی
                     </div>
                   </div>
                 </div>
@@ -283,14 +283,14 @@ export function ExportModal({
                           <button
                             type="button"
                             onClick={() => nudgeTrim('start', -0.5)}
-                            className="font-latin-mono flex-1 rounded-md bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                            className="font-latin-mono min-h-[38px] flex-1 rounded-md bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:py-0.5 sm:text-[10px]"
                           >
                             -0.5s
                           </button>
                           <button
                             type="button"
                             onClick={() => nudgeTrim('start', 0.5)}
-                            className="font-latin-mono flex-1 rounded-md bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                            className="font-latin-mono min-h-[38px] flex-1 rounded-md bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:py-0.5 sm:text-[10px]"
                           >
                             +0.5s
                           </button>
@@ -321,14 +321,14 @@ export function ExportModal({
                           <button
                             type="button"
                             onClick={() => nudgeTrim('end', -0.5)}
-                            className="font-latin-mono flex-1 rounded-md bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                            className="font-latin-mono min-h-[38px] flex-1 rounded-md bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:py-0.5 sm:text-[10px]"
                           >
                             -0.5s
                           </button>
                           <button
                             type="button"
                             onClick={() => nudgeTrim('end', 0.5)}
-                            className="font-latin-mono flex-1 rounded-md bg-white/[0.06] py-0.5 text-[10px] text-zinc-300 hover:bg-white/10"
+                            className="font-latin-mono min-h-[38px] flex-1 rounded-md bg-white/[0.06] py-1 text-[11px] text-zinc-300 hover:bg-white/10 sm:min-h-0 sm:py-0.5 sm:text-[10px]"
                           >
                             +0.5s
                           </button>
@@ -439,7 +439,7 @@ export function ExportModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.08]"
+                className="min-h-[44px] rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.08]"
               >
                 انصراف
               </button>
@@ -447,10 +447,10 @@ export function ExportModal({
                 type="button"
                 onClick={onStartExport}
                 autoFocus
-                className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 sm:flex-none"
               >
-                <Download className="h-3.5 w-3.5" />
-                شروع خروجی تمام‌صفحه (MP4)
+                <Download className="h-4 w-4" />
+                ساخت ویدیو MP4
               </button>
             </>
           ) : isActiveRender ? (
@@ -458,7 +458,7 @@ export function ExportModal({
               type="button"
               onClick={onCancel}
               autoFocus
-              className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+              className="min-h-[44px] rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
             >
               توقف ساخت ویدیو
             </button>
