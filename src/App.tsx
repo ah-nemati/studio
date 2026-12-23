@@ -48,8 +48,6 @@ import {
 import {
   createDemoAudioBlob,
   createDemoBackgroundDataUrl,
-  DEMO_ORIGINAL_SRT,
-  DEMO_TRANSLATION_SRT,
 } from './utils/demoAssets';
 import { isAnimatedWebpFile } from './utils/mediaFormats';
 import { formatTimeDisplay, parseSubtitles } from './utils/subtitleParser';
@@ -114,10 +112,10 @@ export function App() {
   const [videoTailRepeat, setVideoTailRepeat] = useState<VideoTailRepeatMode>('loop');
 
   // Lyrics & Custom Text Overlays
-  const [originalRaw, setOriginalRaw] = useState<string>(DEMO_ORIGINAL_SRT);
-  const [originalHint, setOriginalHint] = useState<string | undefined>('demo-original.srt');
-  const [translationRaw, setTranslationRaw] = useState<string>(DEMO_TRANSLATION_SRT);
-  const [translationHint, setTranslationHint] = useState<string | undefined>('demo-persian.srt');
+  const [originalRaw, setOriginalRaw] = useState<string>('');
+  const [originalHint, setOriginalHint] = useState<string | undefined>(undefined);
+  const [translationRaw, setTranslationRaw] = useState<string>('');
+  const [translationHint, setTranslationHint] = useState<string | undefined>(undefined);
   const [originalDirection, setOriginalDirection] = useState<TextDirection>('auto');
   const [translationDirection, setTranslationDirection] = useState<TextDirection>('auto');
   const [textOverlays, setTextOverlays] = useState<TextOverlay[]>([]);
@@ -248,7 +246,7 @@ export function App() {
     setVideoClips([]);
     setSelectedClipId(null);
     setVideoStartOffset(0);
-    setVideoTailRepeat('hold');
+    setVideoTailRepeat('loop');
     setBackgroundMode('image');
 
     const demoWav = createDemoAudioBlob(24);
@@ -275,10 +273,10 @@ export function App() {
       );
     }
 
-    setOriginalRaw(DEMO_ORIGINAL_SRT);
-    setOriginalHint('demo-original.srt');
-    setTranslationRaw(DEMO_TRANSLATION_SRT);
-    setTranslationHint('demo-persian.srt');
+    setOriginalRaw('');
+    setOriginalHint(undefined);
+    setTranslationRaw('');
+    setTranslationHint(undefined);
     setTextOverlays([]);
     setSelectedOverlayId(null);
     setPositions(DEFAULT_POSITIONS);

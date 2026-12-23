@@ -1514,6 +1514,16 @@ export function SidebarControls({
               onClick={() => {
                 onOriginalStyleChange(preset.original);
                 onTranslationStyleChange(preset.translation);
+                for (const ov of textOverlays) {
+                  onUpdateOverlayStyle(ov.id, {
+                    fontFamily: preset.translation.fontFamily,
+                    fontWeight: preset.translation.fontWeight,
+                    textColor: preset.translation.textColor,
+                    boxOpacity: preset.translation.boxOpacity,
+                    textShadow: preset.translation.textShadow,
+                    textGlow: preset.translation.textGlow,
+                  });
+                }
               }}
               className="flex flex-col items-start gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-right transition hover:border-sky-400/50 hover:bg-sky-500/10"
             >
@@ -1531,16 +1541,44 @@ export function SidebarControls({
         </div>
       </section>
 
-      {/* Accordion 1: Persian Subtitle */}
+      {/* Accordions for active Custom Text Overlays first */}
+      {textOverlays.map((ov, idx) => (
+        <details
+          key={ov.id}
+          open={ov.id === selectedOverlayId || textOverlays.length === 1}
+          className="studio-accordion overflow-visible rounded-2xl border border-sky-400/25 bg-sky-500/[0.03]"
+        >
+          <summary className="flex min-h-[44px] items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.03]">
+            <span className="flex min-w-0 items-center gap-2">
+              <ChevronLeft className="accordion-chevron h-4 w-4 shrink-0 text-sky-400" />
+              <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
+              <span className="truncate">
+                متن #{idx + 1}{ov.text.trim() ? `: ${ov.text.trim().slice(0, 14)}` : ''}
+              </span>
+            </span>
+            <span className="font-latin-mono shrink-0 text-[10px] font-normal text-zinc-400">
+              {getFontMeta(ov.style.fontFamily).persianName} • {ov.style.fontSize}px
+            </span>
+          </summary>
+          <TrackStyleFields
+            style={ov.style}
+            showLetterSpacing
+            onChange={(patch) => onUpdateOverlayStyle(ov.id, patch)}
+            disabled={disabled}
+          />
+        </details>
+      ))}
+
+      {/* Subtitle Style Accordion */}
       <details
-        open
+        open={textOverlays.length === 0}
         className="studio-accordion overflow-visible rounded-2xl border border-white/[0.07] bg-white/[0.025]"
       >
-        <summary className="flex items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.03]">
+        <summary className="flex min-h-[44px] items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.03]">
           <span className="flex items-center gap-2">
             <ChevronLeft className="accordion-chevron h-4 w-4 text-amber-400" />
             <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span>ترجمه / زیرنویس فارسی</span>
+            <span>استایل زیرنویس زمان‌دار</span>
           </span>
           <span className="font-latin-mono text-[10px] font-normal text-zinc-400">
             {getFontMeta(translationStyle.fontFamily).persianName} • {translationStyle.fontSize}px
@@ -1554,13 +1592,12 @@ export function SidebarControls({
         />
       </details>
 
-      {/* Accordion 2: Original Lyrics */}
+      {/* Secondary Original Track Accordion (collapsed) */}
       <details className="studio-accordion overflow-visible rounded-2xl border border-white/[0.07] bg-white/[0.025]">
-        <summary className="flex items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.03]">
+        <summary className="flex min-h-[44px] items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.03]">
           <span className="flex items-center gap-2">
-            <ChevronLeft className="accordion-chevron h-4 w-4 text-sky-400" />
-            <span className="h-2 w-2 rounded-full bg-sky-400" />
-            <span>متن اصلی</span>
+            <ChevronLeft className="accordion-chevron h-4 w-4 text-zinc-400" />
+            <span>زیرنویس دوم (SRT اصلی)</span>
           </span>
           <span className="font-latin-mono text-[10px] font-normal text-zinc-400">
             {getFontMeta(originalStyle.fontFamily).persianName} • {originalStyle.fontSize}px
@@ -1574,34 +1611,6 @@ export function SidebarControls({
           disabled={disabled}
         />
       </details>
-
-      {/* Accordions for any Custom Text Overlays */}
-      {textOverlays.map((ov, idx) => (
-        <details
-          key={ov.id}
-          open={ov.id === selectedOverlayId}
-          className="studio-accordion overflow-visible rounded-2xl border border-purple-400/20 bg-purple-500/[0.03]"
-        >
-          <summary className="flex items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.03]">
-            <span className="flex min-w-0 items-center gap-2">
-              <ChevronLeft className="accordion-chevron h-4 w-4 shrink-0 text-purple-400" />
-              <span className="h-2 w-2 shrink-0 rounded-full bg-purple-400" />
-              <span className="truncate">
-                متن آزاد #{idx + 1}: {ov.text.trim().slice(0, 14) || 'بدون متن'}
-              </span>
-            </span>
-            <span className="font-latin-mono shrink-0 text-[10px] font-normal text-zinc-400">
-              {ov.style.fontSize}px
-            </span>
-          </summary>
-          <TrackStyleFields
-            style={ov.style}
-            showLetterSpacing
-            onChange={(patch) => onUpdateOverlayStyle(ov.id, patch)}
-            disabled={disabled}
-          />
-        </details>
-      ))}
     </div>
   );
 }

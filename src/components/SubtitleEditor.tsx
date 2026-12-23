@@ -1,14 +1,8 @@
 import { useRef, useState } from 'react';
 import {
-  AlertCircle,
-  Clock,
-  Copy,
-  Download,
-  Eraser,
+  ChevronLeft,
   Eye,
   EyeOff,
-  FileCode2,
-  List,
   Plus,
   Sparkles,
   Trash2,
@@ -27,14 +21,10 @@ import { DEFAULT_TEXT_OVERLAY_STYLE } from '../types/studio';
 import {
   formatTimeDisplay,
   generateCuesFromPlainLines,
-  getActiveCue,
   resolveTextDirection,
   serializeCuesToSrt,
 } from '../utils/subtitleParser';
 import { FontPicker } from './FontPicker';
-
-type EditorTab = 'original' | 'translation' | 'overlays';
-type SubtitleEditMode = 'visual' | 'raw';
 
 interface SubtitleEditorProps {
   originalRaw: string;
@@ -62,24 +52,6 @@ interface SubtitleEditorProps {
   onNextStep?: () => void;
 }
 
-const DIRECTION_OPTIONS: { key: TextDirection; label: string }[] = [
-  { key: 'auto', label: 'خودکار' },
-  { key: 'rtl', label: 'راست‌به‌چپ' },
-  { key: 'ltr', label: 'چپ‌به‌راست' },
-];
-
-function downloadSrtFile(cues: SubtitleCue[], fileName: string): void {
-  const content = serializeCuesToSrt(cues);
-  if (!content) return;
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 let overlaySeq = 1;
 function createOverlayId(): string {
   overlaySeq += 1;
@@ -105,59 +77,67 @@ export function SubtitleEditor({
   onAddOverlay,
   onUpdateOverlay,
   onUpdateOverlayStyle,
-  onDuplicateOverlay,
   onDeleteOverlay,
   onSelectOverlay,
   onSeekToTime,
-  onNextStep: _onNextStep,
 }: SubtitleEditorProps) {
-  const [activeTab, setActiveTab] = useState<EditorTab>('translation');
-  const [editMode, setEditMode] = useState<SubtitleEditMode>('visual');
   const [showPlainPaste, setShowPlainPaste] = useState(false);
   const [plainDraft, setPlainDraft] = useState('');
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [srtTarget, setSrtTarget] = useState<TrackKey>('translation');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const isOverlayTab = activeTab === 'overlays';
-  const trackKey: TrackKey = activeTab === 'original' ? 'original' : 'translation';
-  const isTranslation = trackKey === 'translation';
-  const currentRaw = isTranslation ? translationRaw : originalRaw;
-  const currentParsed = isTranslation ? translationParsed : originalParsed;
-  const currentDirection = isTranslation ? translationDirection : originalDirection;
-  const activeCue = getActiveCue(currentParsed.cues, currentTime);
 
   const safeDur = Math.max(1, audioDuration || 30);
   const rangeStart = Math.max(0, trimRange.start || 0);
   const rangeEnd = trimRange.end > rangeStart + 0.5 ? trimRange.end : safeDur;
 
-  const updateCurrentTrackRaw = (value: string, fileNameHint?: string) => {
-    if (isTranslation) {
-      onTranslationChange(value, fileNameHint);
-    } else {
-      onOriginalChange(value, fileNameHint);
-    }
+  const commitTranslationCues = (nextCues: SubtitleCue[]) => {
+    onTranslationChange(serializeCuesToSrt(nextCues), 'subtitle.srt');
   };
 
-  const commitCues = (nextCues: SubtitleCue[]) => {
-    const serialized = serializeCuesToSrt(nextCues);
-    updateCurrentTrackRaw(serialized, isTranslation ? 'translation.srt' : 'original.srt');
+  const commitOriginalCues = (nextCues: SubtitleCue[]) => {
+    onOriginalChange(serializeCuesToSrt(nextCues), 'original.srt');
   };
 
-  const handleAddCueAtPlayhead = () => {
-    const start = Math.max(0, Math.min(safeDur - 0.5, currentTime));
+  const handleAddSimpleText = () => {
+    const offsetY = Math.min(0.84, 0.72 - (textOverlays.length % 3) * 0.14);
+    const overlay: TextOverlay = {
+      id: createOverlayId(),
+      text: '',
+      alwaysVisible: true,
+      startTime: rangeStart,
+      endTime: rangeEnd,
+      position: { x: 0.5, y: Math.max(0.18, offsetY) },
+      style: {
+        ...DEFAULT_TEXT_OVERLAY_STYLE,
+        fontFamily: 'Vazirmatn',
+        fontSize: 42,
+        fontWeight: 700,
+        textColor: '#ffffff',
+        boxOpacity: 50,
+      },
+      fadeDuration: 0.3,
+      direction: 'auto',
+      visible: true,
+    };
+    onAddOverlay(overlay);
+  };
+
+  const handleAddTimedLine = () => {
+    const start = Math.max(0, Math.min(safeDur - 0.6, currentTime));
     const end = Math.min(safeDur, start + 3.5);
-    const newCue: SubtitleCue = {
-      id: `new-${Date.now()}`,
-      index: currentParsed.cues.length + 1,
+    const nextCue: SubtitleCue = {
+      id: `cue-${Date.now()}`,
+      index: translationParsed.cues.length + 1,
       startTime: Number(start.toFixed(2)),
       endTime: Number(Math.max(start + 0.6, end).toFixed(2)),
-      text: isTranslation ? 'متن زیرنویس جدید…' : 'New lyric line…',
+      text: '',
     };
-    commitCues([...currentParsed.cues, newCue]);
+    commitTranslationCues([...translationParsed.cues, nextCue]);
   };
 
-  const handleUpdateCue = (idx: number, patch: Partial<SubtitleCue>) => {
-    const next = currentParsed.cues.map((cue, i) => {
+  const handleUpdateCue = (track: TrackKey, idx: number, patch: Partial<SubtitleCue>) => {
+    const list = track === 'translation' ? translationParsed.cues : originalParsed.cues;
+    const next = list.map((cue, i) => {
       if (i !== idx) return cue;
       const merged = { ...cue, ...patch };
       if (merged.endTime <= merged.startTime + 0.1) {
@@ -165,755 +145,422 @@ export function SubtitleEditor({
       }
       return merged;
     });
-    commitCues(next);
+    if (track === 'translation') commitTranslationCues(next);
+    else commitOriginalCues(next);
   };
 
-  const handleDeleteCue = (idx: number) => {
-    const next = currentParsed.cues.filter((_, i) => i !== idx);
-    commitCues(next);
+  const handleDeleteCue = (track: TrackKey, idx: number) => {
+    const list = track === 'translation' ? translationParsed.cues : originalParsed.cues;
+    const next = list.filter((_, i) => i !== idx);
+    if (track === 'translation') commitTranslationCues(next);
+    else commitOriginalCues(next);
   };
 
   const handleApplyPlainLyrics = () => {
     const generated = generateCuesFromPlainLines(plainDraft, rangeStart, rangeEnd);
     if (generated.length === 0) return;
-    commitCues(generated);
+    commitTranslationCues(generated);
     setPlainDraft('');
     setShowPlainPaste(false);
   };
 
-  const handleFileRead = async (file: File) => {
+  const handleSrtFile = async (file: File) => {
     const text = await file.text();
-    updateCurrentTrackRaw(text, file.name);
+    if (srtTarget === 'translation') onTranslationChange(text, file.name);
+    else onOriginalChange(text, file.name);
   };
 
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setIsDragOver(false);
-    if (disabled) return;
-    const file = event.dataTransfer.files?.[0];
-    if (file) void handleFileRead(file);
-  };
-
-  const addStarterOverlay = (preset: 'title' | 'artist' | 'watermark' | 'custom') => {
-    const baseStyle = { ...DEFAULT_TEXT_OVERLAY_STYLE };
-    let overlay: TextOverlay;
-    if (preset === 'title') {
-      overlay = {
-        id: createOverlayId(),
-        text: 'عنوان آهنگ',
-        alwaysVisible: true,
-        startTime: rangeStart,
-        endTime: rangeEnd,
-        position: { x: 0.5, y: 0.14 },
-        style: {
-          ...baseStyle,
-          fontFamily: 'Lalezar',
-          fontSize: 48,
-          fontWeight: 400,
-          textColor: '#ffffff',
-          textGlow: 20,
-          boxOpacity: 0,
-        },
-        fadeDuration: 0.35,
-        direction: 'auto',
-        visible: true,
-      };
-    } else if (preset === 'artist') {
-      overlay = {
-        id: createOverlayId(),
-        text: 'نام خواننده',
-        alwaysVisible: true,
-        startTime: rangeStart,
-        endTime: rangeEnd,
-        position: { x: 0.5, y: 0.22 },
-        style: {
-          ...baseStyle,
-          fontFamily: 'Vazirmatn',
-          fontSize: 28,
-          fontWeight: 600,
-          textColor: '#fde68a',
-          textGlow: 0,
-          boxOpacity: 0,
-        },
-        fadeDuration: 0.35,
-        direction: 'auto',
-        visible: true,
-      };
-    } else if (preset === 'watermark') {
-      overlay = {
-        id: createOverlayId(),
-        text: '@yourchannel',
-        alwaysVisible: true,
-        startTime: rangeStart,
-        endTime: rangeEnd,
-        position: { x: 0.84, y: 0.08 },
-        style: {
-          ...baseStyle,
-          fontFamily: 'Montserrat',
-          fontSize: 22,
-          fontWeight: 600,
-          letterSpacing: 1.2,
-          textColor: '#e2e8f0',
-          textGlow: 0,
-          boxColor: '#09090b',
-          boxOpacity: 42,
-          paddingX: 16,
-          paddingY: 6,
-          borderRadius: 999,
-        },
-        fadeDuration: 0.2,
-        direction: 'ltr',
-        visible: true,
-      };
-    } else {
-      const start = Math.max(0, Math.min(safeDur - 0.5, currentTime));
-      overlay = {
-        id: createOverlayId(),
-        text: 'متن دلخواه روی ویدیو',
-        alwaysVisible: false,
-        startTime: Number(start.toFixed(1)),
-        endTime: Number(Math.min(safeDur, start + 5).toFixed(1)),
-        position: { x: 0.5, y: 0.45 },
-        style: {
-          ...baseStyle,
-          fontFamily: 'Gulzar',
-          fontSize: 42,
-          fontWeight: 400,
-          textColor: '#fef08a',
-          textGlow: 20,
-          boxOpacity: 0,
-        },
-        fadeDuration: 0.25,
-        direction: 'auto',
-        visible: true,
-      };
-    }
-    onAddOverlay(overlay);
-    onSelectOverlay(overlay.id);
-  };
+  const hasAnyText =
+    textOverlays.length > 0 ||
+    translationParsed.cues.length > 0 ||
+    originalParsed.cues.length > 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-4">
-      {/* 3-Tab Switcher */}
-      <div
-        role="tablist"
-        aria-label="بخش‌های متن و زیرنویس"
-        className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.04] p-1"
-      >
+    <div className="studio-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 sm:p-4">
+      {/* Two Crystal-Clear Primary Actions */}
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          role="tab"
-          aria-selected={activeTab === 'original'}
-          onClick={() => setActiveTab('original')}
-          className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
-            activeTab === 'original'
-              ? 'bg-sky-500/20 text-sky-300 shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
+          disabled={disabled}
+          onClick={handleAddSimpleText}
+          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-sky-500 px-3 py-2.5 text-xs font-bold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] disabled:opacity-40"
         >
-          <span>اصلی</span>
-          <span className="font-latin-mono rounded-full bg-black/30 px-1.5 text-[10px]">
-            {originalParsed.cues.length}
-          </span>
+          <Plus className="h-4 w-4 shrink-0" />
+          افزودن متن
         </button>
 
         <button
           type="button"
-          role="tab"
-          aria-selected={activeTab === 'translation'}
-          onClick={() => setActiveTab('translation')}
-          className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
-            activeTab === 'translation'
-              ? 'bg-amber-500/20 text-amber-300 shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
+          disabled={disabled}
+          onClick={handleAddTimedLine}
+          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-3 py-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 active:scale-[0.98] disabled:opacity-40"
         >
-          <span>فارسی</span>
-          <span className="font-latin-mono rounded-full bg-black/30 px-1.5 text-[10px]">
-            {translationParsed.cues.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'overlays'}
-          onClick={() => setActiveTab('overlays')}
-          className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
-            activeTab === 'overlays'
-              ? 'bg-purple-500/20 text-purple-300 shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <span>آزاد</span>
-          <span className="font-latin-mono rounded-full bg-black/30 px-1.5 text-[10px]">
-            {textOverlays.length}
-          </span>
+          <Plus className="h-4 w-4 shrink-0" />
+          خط زمان‌دار
         </button>
       </div>
 
-      {/* Custom Text Overlays Tab */}
-      {isOverlayTab ? (
-        <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3">
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => addStarterOverlay('title')}
-              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-purple-400/35 bg-purple-500/12 px-2.5 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/20 disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              عنوان
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => addStarterOverlay('artist')}
-              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5 text-amber-300" />
-              خواننده
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => addStarterOverlay('watermark')}
-              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
-            >
-              <Type className="h-3.5 w-3.5 text-sky-300" />
-              واترمارک
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => addStarterOverlay('custom')}
-              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-40"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-purple-300" />
-              متن زمان‌دار
-            </button>
-          </div>
-
-          <div className="studio-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto pl-0.5">
-            {textOverlays.length === 0 ? (
-              <div className="flex h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-white/10 px-4 text-center text-xs text-zinc-500">
-                <Type className="h-5 w-5 text-zinc-600" />
-                <span>یکی از گزینه‌های بالا را بزنید</span>
-              </div>
-            ) : (
-              textOverlays.map((ov, idx) => {
-                const selected = ov.id === selectedOverlayId;
-                const isRTL = resolveTextDirection(ov.text, ov.direction, true);
-                return (
-                  <div
-                    key={ov.id}
-                    onClick={() => onSelectOverlay(ov.id)}
-                    className={`space-y-2.5 rounded-2xl border p-3 transition ${
-                      selected
-                        ? 'border-purple-400/55 bg-purple-500/[0.08]'
-                        : 'border-white/[0.07] bg-white/[0.02] hover:border-white/15'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-purple-300">
-                        متن #{idx + 1}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateOverlay(ov.id, { visible: !ov.visible });
-                          }}
-                          title={ov.visible ? 'پنهان کردن' : 'نمایش دادن'}
-                          className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
-                        >
-                          {ov.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 text-zinc-600" />}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDuplicateOverlay(ov.id);
-                          }}
-                          title="کپی متن"
-                          className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-sky-300"
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteOverlay(ov.id);
-                          }}
-                          title="حذف متن"
-                          className="rounded-lg p-1 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <textarea
-                      value={ov.text}
-                      disabled={disabled}
-                      rows={2}
-                      dir={isRTL ? 'rtl' : 'ltr'}
-                      onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                      placeholder="متن…"
-                      className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0c10] px-3 py-2 text-base text-zinc-100 placeholder-zinc-600 focus:border-purple-400 focus:outline-none sm:text-xs"
-                    />
-
-                    {/* Timing Switch */}
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/40 p-0.5 text-[11px]">
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => onUpdateOverlay(ov.id, { alwaysVisible: true })}
-                          className={`rounded-md py-1 font-medium transition ${
-                            ov.alwaysVisible
-                              ? 'bg-purple-500 text-zinc-950 font-semibold'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          در کل ویدیو
-                        </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => onUpdateOverlay(ov.id, { alwaysVisible: false })}
-                          className={`rounded-md py-1 font-medium transition ${
-                            !ov.alwaysVisible
-                              ? 'bg-purple-500 text-zinc-950 font-semibold'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          بازه دلخواه
-                        </button>
-                      </div>
-
-                      {!ov.alwaysVisible && (
-                        <div className="grid grid-cols-2 gap-2 text-[10px]">
-                          <div className="flex items-center justify-between gap-1 rounded-lg border border-white/10 bg-black/35 px-2 py-1">
-                            <span className="text-zinc-400">از</span>
-                            <span className="font-latin-mono text-zinc-100">
-                              {formatTimeDisplay(ov.startTime, true)}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={disabled}
-                              onClick={() =>
-                                onUpdateOverlay(ov.id, {
-                                  startTime: Number(
-                                    Math.min(ov.endTime - 0.3, currentTime).toFixed(2),
-                                  ),
-                                })
-                              }
-                              className="rounded bg-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-purple-400 hover:text-zinc-950"
-                            >
-                              اینجا
-                            </button>
-                          </div>
-                          <div className="flex items-center justify-between gap-1 rounded-lg border border-white/10 bg-black/35 px-2 py-1">
-                            <span className="text-zinc-400">تا</span>
-                            <span className="font-latin-mono text-zinc-100">
-                              {formatTimeDisplay(ov.endTime, true)}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={disabled}
-                              onClick={() =>
-                                onUpdateOverlay(ov.id, {
-                                  endTime: Number(
-                                    Math.max(ov.startTime + 0.3, currentTime).toFixed(2),
-                                  ),
-                                })
-                              }
-                              className="rounded bg-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-purple-400 hover:text-zinc-950"
-                            >
-                              اینجا
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Inline Font Picker + Quick Size */}
-                    <div className="grid grid-cols-3 items-end gap-2">
-                      <div className="col-span-2">
-                        <FontPicker
-                          value={ov.style.fontFamily}
-                          disabled={disabled}
-                          onChange={(fontFamily) => onUpdateOverlayStyle(ov.id, { fontFamily })}
-                        />
-                      </div>
-                      <label className="space-y-1 text-[11px] text-zinc-400">
-                        <span>اندازه</span>
-                        <input
-                          type="number"
-                          min={18}
-                          max={140}
-                          dir="ltr"
-                          disabled={disabled}
-                          value={ov.style.fontSize}
-                          onChange={(e) =>
-                            onUpdateOverlayStyle(ov.id, {
-                              fontSize: Math.max(18, Math.min(140, Number(e.target.value) || 40)),
-                            })
-                          }
-                          className="font-latin-mono w-full rounded-xl border border-white/10 bg-[#0b0c10] px-2.5 py-2 text-center text-xs text-zinc-100 focus:border-purple-400 focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+      {/* Simple Unified List of Texts */}
+      {!hasAnyText ? (
+        <div className="flex min-h-[120px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-6 text-center">
+          <Type className="h-6 w-6 text-zinc-500" />
+          <p className="text-xs font-medium text-zinc-300">هنوز متنی روی ویدیو نیست</p>
+          <p className="text-[11px] text-zinc-500">
+            برای نوشتن روی کل ویدیو «افزودن متن» را بزنید.
+          </p>
         </div>
       ) : (
-        /* Subtitle Track Tabs (متن اصلی & ترجمه فارسی) */
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragOver(true);
-          }}
-          onDragLeave={() => setIsDragOver(false)}
-          onDrop={handleDrop}
-          className={`mt-3 flex min-h-0 flex-1 flex-col gap-2.5 rounded-2xl transition ${
-            isDragOver ? 'ring-2 ring-sky-400/60' : ''
-          }`}
-        >
-          {/* Primary Simple Action Row */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".srt,.vtt,.lrc,text/plain"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleFileRead(file);
-              e.target.value = '';
-            }}
-          />
+        <div className="space-y-2.5">
+          {/* Static / Custom Text Overlays */}
+          {textOverlays.map((ov, idx) => {
+            const selected = ov.id === selectedOverlayId;
+            const isRTL = resolveTextDirection(ov.text, ov.direction, true);
+            return (
+              <div
+                key={ov.id}
+                onClick={() => onSelectOverlay(ov.id)}
+                className={`space-y-2.5 rounded-2xl border p-3 transition ${
+                  selected
+                    ? 'border-sky-400/55 bg-sky-500/[0.06]'
+                    : 'border-white/[0.08] bg-white/[0.025]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-sky-300">متن #{idx + 1}</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdateOverlay(ov.id, { visible: !ov.visible });
+                      }}
+                      aria-label={ov.visible ? 'مخفی کردن' : 'نمایش'}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                    >
+                      {ov.visible ? (
+                        <Eye className="h-4 w-4" />
+                      ) : (
+                        <EyeOff className="h-4 w-4 text-zinc-600" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteOverlay(ov.id);
+                      }}
+                      aria-label="حذف متن"
+                      className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={handleAddCueAtPlayhead}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2 py-2 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              خط جدید
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                setEditMode('visual');
-                setShowPlainPaste((p) => !p);
-              }}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-medium transition disabled:opacity-40 ${
-                showPlainPaste
-                  ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                  : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-              متن خام
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-2 text-[11px] font-medium text-zinc-200 hover:border-sky-400/50 hover:bg-white/[0.08] disabled:opacity-40"
-            >
-              <Upload className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              آپلود SRT
-            </button>
-          </div>
+                <textarea
+                  value={ov.text}
+                  disabled={disabled}
+                  rows={2}
+                  dir={isRTL ? 'rtl' : 'ltr'}
+                  onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
+                  placeholder="متن خود را بنویسید…"
+                  className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0c10] px-3 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:border-sky-400 focus:outline-none sm:text-xs"
+                />
 
-          {/* Secondary Subtitle Tools (collapsed to keep UI calm) */}
-          <details className="studio-accordion rounded-xl border border-white/[0.06] bg-black/25">
-            <summary className="flex min-h-[38px] items-center justify-between px-3 py-1.5 text-[11px] font-medium text-zinc-400 hover:text-zinc-200">
-              <span>ابزار بیشتر (ویرایش SRT، جهت، دانلود)</span>
-              <span className="font-latin-mono text-[10px] text-zinc-500">
-                {editMode === 'raw' ? 'SRT' : 'ساده'}
-              </span>
-            </summary>
-            <div className="space-y-2.5 border-t border-white/[0.06] p-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="inline-flex items-center gap-0.5 rounded-lg bg-black/40 p-0.5">
+                {/* Always vs Timed Toggle */}
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/40 p-1 text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setEditMode('visual')}
-                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                      editMode === 'visual'
-                        ? 'bg-white/15 text-white'
+                    disabled={disabled}
+                    onClick={() => onUpdateOverlay(ov.id, { alwaysVisible: true })}
+                    className={`min-h-[36px] rounded-lg font-semibold transition ${
+                      ov.alwaysVisible
+                        ? 'bg-sky-500 text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    <List className="h-3 w-3" />
-                    ساده
+                    همیشه نمایش
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditMode('raw')}
-                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                      editMode === 'raw'
-                        ? 'bg-white/15 text-white'
+                    disabled={disabled}
+                    onClick={() => onUpdateOverlay(ov.id, { alwaysVisible: false })}
+                    className={`min-h-[36px] rounded-lg font-semibold transition ${
+                      !ov.alwaysVisible
+                        ? 'bg-sky-500 text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    <FileCode2 className="h-3 w-3" />
-                    کد SRT
+                    زمان دلخواه
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1">
-                  {currentParsed.cues.length > 0 && (
+                {!ov.alwaysVisible && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
                     <button
                       type="button"
                       disabled={disabled}
                       onClick={() =>
-                        downloadSrtFile(
-                          currentParsed.cues,
-                          isTranslation ? 'persian-subtitle.srt' : 'original-lyrics.srt',
-                        )
+                        onUpdateOverlay(ov.id, {
+                          startTime: Number(Math.min(ov.endTime - 0.3, currentTime).toFixed(2)),
+                        })
                       }
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-[11px] text-zinc-200 hover:bg-white/[0.08]"
+                      className="flex min-h-[38px] items-center justify-between rounded-xl border border-white/10 bg-black/35 px-2.5 text-zinc-200 hover:border-sky-400/50"
                     >
-                      <Download className="h-3 w-3" />
-                      دانلود
+                      <span className="text-zinc-400">از اینجا</span>
+                      <span dir="ltr" className="font-latin-mono text-sky-300">
+                        {formatTimeDisplay(ov.startTime)}
+                      </span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        onUpdateOverlay(ov.id, {
+                          endTime: Number(Math.max(ov.startTime + 0.3, currentTime).toFixed(2)),
+                        })
+                      }
+                      className="flex min-h-[38px] items-center justify-between rounded-xl border border-white/10 bg-black/35 px-2.5 text-zinc-200 hover:border-sky-400/50"
+                    >
+                      <span className="text-zinc-400">تا اینجا</span>
+                      <span dir="ltr" className="font-latin-mono text-sky-300">
+                        {formatTimeDisplay(ov.endTime)}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                <FontPicker
+                  label="فونت"
+                  value={ov.style.fontFamily}
+                  disabled={disabled}
+                  onChange={(fontFamily) => onUpdateOverlayStyle(ov.id, { fontFamily })}
+                />
+              </div>
+            );
+          })}
+
+          {/* Timed Subtitle Lines (Persian primary track) */}
+          {translationParsed.cues.map((cue, idx) => {
+            const lineRTL = resolveTextDirection(cue.text, translationDirection, true);
+            return (
+              <div
+                key={`tr-${cue.id}-${idx}`}
+                className="space-y-2 rounded-2xl border border-amber-400/20 bg-amber-500/[0.04] p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    disabled={disabled || !currentRaw.trim()}
-                    onClick={() => updateCurrentTrackRaw('')}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] text-rose-300 hover:bg-rose-500/15 disabled:opacity-35"
+                    onClick={() => onSeekToTime(cue.startTime + 0.05)}
+                    dir="ltr"
+                    className="font-latin-mono inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-black/35 px-2 text-[11px] text-amber-200"
                   >
-                    <Eraser className="h-3.5 w-3.5" />
-                    پاک همه
+                    <span>#{idx + 1}</span>
+                    <span>•</span>
+                    <span>{formatTimeDisplay(cue.startTime)}</span>
+                    <span>→</span>
+                    <span>{formatTimeDisplay(cue.endTime)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => handleDeleteCue('translation', idx)}
+                    aria-label="حذف خط"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <textarea
+                  rows={2}
+                  dir={lineRTL ? 'rtl' : 'ltr'}
+                  disabled={disabled}
+                  value={cue.text}
+                  onChange={(e) => handleUpdateCue('translation', idx, { text: e.target.value })}
+                  placeholder="متن زیرنویس…"
+                  className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0c10] px-3 py-2 text-base text-zinc-100 placeholder-zinc-500 focus:border-amber-400 focus:outline-none sm:text-xs"
+                />
+
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      handleUpdateCue('translation', idx, {
+                        startTime: Number(Math.min(cue.endTime - 0.3, currentTime).toFixed(2)),
+                      })
+                    }
+                    className="flex min-h-[38px] items-center justify-between rounded-xl bg-black/35 px-2.5 text-zinc-200 hover:bg-amber-400/20"
+                  >
+                    <span className="text-zinc-400">شروع اینجا</span>
+                    <span dir="ltr" className="font-latin-mono">
+                      {formatTimeDisplay(cue.startTime)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      handleUpdateCue('translation', idx, {
+                        endTime: Number(Math.max(cue.startTime + 0.3, currentTime).toFixed(2)),
+                      })
+                    }
+                    className="flex min-h-[38px] items-center justify-between rounded-xl bg-black/35 px-2.5 text-zinc-200 hover:bg-amber-400/20"
+                  >
+                    <span className="text-zinc-400">پایان اینجا</span>
+                    <span dir="ltr" className="font-latin-mono">
+                      {formatTimeDisplay(cue.endTime)}
+                    </span>
                   </button>
                 </div>
               </div>
+            );
+          })}
 
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-zinc-500">جهت:</span>
-                <div className="flex gap-1 rounded-lg bg-black/35 p-0.5">
-                  {DIRECTION_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => onDirectionChange(trackKey, opt.key)}
-                      className={`min-h-[30px] rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
-                        currentDirection === opt.key
-                          ? 'bg-white/15 text-white'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+          {/* Original Track Cues (only shown when imported) */}
+          {originalParsed.cues.map((cue, idx) => {
+            const lineRTL = resolveTextDirection(cue.text, originalDirection, false);
+            return (
+              <div
+                key={`orig-${cue.id}-${idx}`}
+                className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSeekToTime(cue.startTime + 0.05)}
+                    dir="ltr"
+                    className="font-latin-mono inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-black/35 px-2 text-[11px] text-sky-200"
+                  >
+                    <span>{formatTimeDisplay(cue.startTime)}</span>
+                    <span>→</span>
+                    <span>{formatTimeDisplay(cue.endTime)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => handleDeleteCue('original', idx)}
+                    aria-label="حذف خط"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
-              </div>
-            </div>
-          </details>
 
-          {currentParsed.warnings.length > 0 && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-              <span className="line-clamp-2">{currentParsed.warnings[0]}</span>
+                <textarea
+                  rows={2}
+                  dir={lineRTL ? 'rtl' : 'ltr'}
+                  disabled={disabled}
+                  value={cue.text}
+                  onChange={(e) => handleUpdateCue('original', idx, { text: e.target.value })}
+                  className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0c10] px-3 py-2 text-base text-zinc-100 focus:border-sky-400 focus:outline-none sm:text-xs"
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Optional Collapsed Section for Full Lyrics Paste or SRT Upload */}
+      <details className="studio-accordion rounded-2xl border border-white/[0.07] bg-white/[0.02]">
+        <summary className="flex min-h-[44px] items-center justify-between px-3.5 py-2 text-xs font-medium text-zinc-300">
+          <span>شعر کامل یا فایل زیرنویس (SRT)</span>
+          <ChevronLeft className="accordion-chevron h-3.5 w-3.5 text-zinc-500" />
+        </summary>
+        <div className="space-y-3 border-t border-white/[0.06] p-3.5">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => setShowPlainPaste((p) => !p)}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              چسباندن شعر
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".srt,.vtt,.lrc,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleSrtFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setSrtTarget('translation');
+                fileInputRef.current?.click();
+              }}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
+            >
+              <Upload className="h-3.5 w-3.5 text-sky-400" />
+              فایل SRT
+            </button>
+          </div>
+
+          {showPlainPaste && (
+            <div className="space-y-2 rounded-xl border border-amber-400/25 bg-black/30 p-2.5">
+              <textarea
+                value={plainDraft}
+                rows={4}
+                dir="auto"
+                onChange={(e) => setPlainDraft(e.target.value)}
+                placeholder="هر مصرع یا جمله در یک خط…"
+                className="studio-scroll w-full resize-none rounded-lg border border-white/10 bg-[#0b0c10] p-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:border-amber-400 focus:outline-none sm:text-xs"
+              />
+              <button
+                type="button"
+                disabled={!plainDraft.trim()}
+                onClick={handleApplyPlainLyrics}
+                className="min-h-[40px] w-full rounded-xl bg-amber-400 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
+              >
+                ساخت زیرنویس خودکار
+              </button>
             </div>
           )}
 
-          {editMode === 'raw' ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-2">
-              <textarea
-                value={currentRaw}
-                disabled={disabled}
-                onChange={(e) => updateCurrentTrackRaw(e.target.value)}
-                dir={isTranslation ? 'rtl' : 'ltr'}
-                spellCheck={false}
-                placeholder={isTranslation ? 'متن SRT / VTT / LRC...' : 'Paste .SRT / .VTT / .LRC...'}
-                className={`studio-scroll min-h-[160px] flex-1 resize-none rounded-xl border border-white/10 bg-[#0b0c10] p-3 text-base leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-sky-500 focus:outline-none disabled:opacity-50 sm:text-xs ${
-                  isTranslation ? 'text-right' : 'font-latin-mono text-left'
-                }`}
-              />
-            </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col gap-2">
-              {showPlainPaste && (
-                <div className="space-y-2 rounded-xl border border-amber-400/30 bg-amber-500/[0.06] p-3">
-                  <textarea
-                    value={plainDraft}
-                    rows={4}
-                    dir={isTranslation ? 'rtl' : 'auto'}
-                    onChange={(e) => setPlainDraft(e.target.value)}
-                    placeholder={isTranslation ? 'هر خط شعر در یک سطر...' : 'One lyric line per row...'}
-                    className="studio-scroll w-full resize-none rounded-lg border border-white/10 bg-[#0b0c10] p-2.5 text-base text-zinc-100 focus:border-amber-400 focus:outline-none sm:text-xs"
-                  />
-                  <div className="flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowPlainPaste(false)}
-                      className="min-h-[38px] rounded-lg px-3 py-1 text-xs text-zinc-400 hover:bg-white/5"
-                    >
-                      انصراف
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!plainDraft.trim()}
-                      onClick={handleApplyPlainLyrics}
-                      className="min-h-[38px] rounded-lg bg-amber-400 px-3.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
-                    >
-                      ساخت زیرنویس
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Scrollable Inline Cue Cards */}
-              <div className="studio-scroll min-h-0 flex-1 space-y-2 overflow-y-auto pl-0.5">
-                {currentParsed.cues.length === 0 ? (
-                  <div className="flex h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-white/10 px-4 text-center text-xs text-zinc-500">
-                    <Clock className="h-5 w-5 text-zinc-600" />
-                    <span>«خط جدید» یا «متن خام» را بزنید</span>
-                  </div>
-                ) : (
-                  currentParsed.cues.map((cue, idx) => {
-                    const isActive = activeCue?.id === cue.id;
-                    const lineRTL = resolveTextDirection(cue.text, currentDirection, isTranslation);
-                    return (
-                      <div
-                        key={`${cue.id}-${idx}`}
-                        className={`space-y-2 rounded-xl border p-2.5 transition ${
-                          isActive
-                            ? isTranslation
-                              ? 'border-amber-400/55 bg-amber-500/10'
-                              : 'border-sky-400/55 bg-sky-500/10'
-                            : 'border-white/[0.06] bg-white/[0.02] hover:border-white/15'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSeekToTime(
-                                cue.startTime + Math.min(0.2, (cue.endTime - cue.startTime) * 0.4),
-                              )
-                            }
-                            dir="ltr"
-                            className="font-latin-mono rounded-md bg-black/35 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white"
-                            title="پرش به این خط"
-                          >
-                            #{cue.index} • {formatTimeDisplay(cue.startTime, true)} →{' '}
-                            {formatTimeDisplay(cue.endTime, true)}
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => handleDeleteCue(idx)}
-                            title="حذف این خط"
-                            className="rounded p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-
-                        <textarea
-                          rows={2}
-                          dir={lineRTL ? 'rtl' : 'ltr'}
-                          disabled={disabled}
-                          value={cue.text}
-                          onChange={(e) => handleUpdateCue(idx, { text: e.target.value })}
-                          className={`w-full resize-none rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-1.5 text-base leading-relaxed text-zinc-100 focus:border-sky-400 focus:outline-none sm:text-xs ${
-                            lineRTL ? 'text-right' : 'text-left'
-                          }`}
-                        />
-
-                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                          <div className="flex min-h-[38px] items-center justify-between rounded-lg bg-black/35 px-2 py-1">
-                            <span className="text-zinc-500">از</span>
-                            <input
-                              type="number"
-                              step={0.1}
-                              min={0}
-                              dir="ltr"
-                              disabled={disabled}
-                              value={Number(cue.startTime.toFixed(2))}
-                              onChange={(e) =>
-                                handleUpdateCue(idx, {
-                                  startTime: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="font-latin-mono w-12 bg-transparent text-center text-xs text-zinc-200 focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={disabled}
-                              onClick={() =>
-                                handleUpdateCue(idx, {
-                                  startTime: Number(
-                                    Math.min(cue.endTime - 0.2, currentTime).toFixed(2),
-                                  ),
-                                })
-                              }
-                              className="min-h-[30px] rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-sky-400 hover:text-zinc-950"
-                            >
-                              اینجا
-                            </button>
-                          </div>
-
-                          <div className="flex min-h-[38px] items-center justify-between rounded-lg bg-black/35 px-2 py-1">
-                            <span className="text-zinc-500">تا</span>
-                            <input
-                              type="number"
-                              step={0.1}
-                              min={0.2}
-                              dir="ltr"
-                              disabled={disabled}
-                              value={Number(cue.endTime.toFixed(2))}
-                              onChange={(e) =>
-                                handleUpdateCue(idx, {
-                                  endTime: Math.max(cue.startTime + 0.2, Number(e.target.value) || 1),
-                                })
-                              }
-                              className="font-latin-mono w-12 bg-transparent text-center text-xs text-zinc-200 focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={disabled}
-                              onClick={() =>
-                                handleUpdateCue(idx, {
-                                  endTime: Number(
-                                    Math.max(cue.startTime + 0.2, currentTime).toFixed(2),
-                                  ),
-                                })
-                              }
-                              className="min-h-[30px] rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-amber-400 hover:text-zinc-950"
-                            >
-                              اینجا
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
+          {(translationRaw.trim() || originalRaw.trim()) && (
+            <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+              <div className="flex gap-1 rounded-lg bg-black/40 p-0.5 text-[10px]">
+                {(['auto', 'rtl', 'ltr'] as TextDirection[]).map((dir) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    onClick={() => onDirectionChange('translation', dir)}
+                    className={`min-h-[30px] rounded px-2 font-medium ${
+                      translationDirection === dir
+                        ? 'bg-white/15 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {dir === 'auto' ? 'خودکار' : dir === 'rtl' ? 'راست' : 'چپ'}
+                  </button>
+                ))}
               </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  onTranslationChange('');
+                  onOriginalChange('');
+                }}
+                className="min-h-[32px] rounded-lg px-2.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/15"
+              >
+                پاک کردن همه
+              </button>
             </div>
           )}
         </div>
-      )}
+      </details>
     </div>
   );
 }
