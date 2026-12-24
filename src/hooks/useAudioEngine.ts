@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MediaFileInfo } from '../types/studio';
+import { isAllowedAudioFile } from '../utils/mediaFormats';
 
 interface WebAudioNodes {
   context: AudioContext;
@@ -265,6 +266,7 @@ export function useAudioEngine(): AudioEngine {
 
   const loadAudioFile = useCallback(
     (file: File) => {
+      if (!isAllowedAudioFile(file)) return;
       loadAudioBlob(
         file,
         {

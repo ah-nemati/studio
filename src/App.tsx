@@ -48,7 +48,7 @@ import {
   createDemoAudioBlob,
   createDemoBackgroundDataUrl,
 } from './utils/demoAssets';
-import { isAnimatedWebpFile } from './utils/mediaFormats';
+import { isAllowedImageFile } from './utils/mediaFormats';
 import { formatTimeDisplay, parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
 import {
@@ -97,9 +97,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>('media');
   const aspectRatio: AspectRatioKey = '16:9';
   const [backgroundMode, setBackgroundMode] = useState<BackgroundMediaType>('image');
-  const [backgroundConfig, setBackgroundConfig] = useState<BackgroundConfig>(
-    DEFAULT_BACKGROUND_CONFIG,
-  );
+  const [backgroundConfig] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
   const [backgroundImage, setBackgroundImage] = useState<HTMLImageElement | null>(null);
   const [backgroundPreviewUrl, setBackgroundPreviewUrl] = useState<string | null>(null);
   const [backgroundInfo, setBackgroundInfo] = useState<MediaFileInfo | null>(null);
@@ -309,18 +307,13 @@ export function App() {
 
   const handleBackgroundUpload = useCallback(
     (file: File) => {
-      void (async () => {
-        if (await isAnimatedWebpFile(file)) {
-          await handleAddVideoFile(file);
-          return;
-        }
-        videoEngine.pause();
-        setBackgroundMode('image');
-        const url = URL.createObjectURL(file);
-        loadImageFromSrc(url, { name: file.name, size: file.size, isDemo: false }, true);
-      })();
+      if (!isAllowedImageFile(file)) return;
+      videoEngine.pause();
+      setBackgroundMode('image');
+      const url = URL.createObjectURL(file);
+      loadImageFromSrc(url, { name: file.name, size: file.size, isDemo: false }, true);
     },
-    [loadImageFromSrc, videoEngine.pause, handleAddVideoFile],
+    [loadImageFromSrc, videoEngine.pause],
   );
 
   const handleBackgroundRemove = useCallback(() => {
@@ -332,18 +325,6 @@ export function App() {
     setBackgroundPreviewUrl(null);
     setBackgroundInfo(null);
   }, []);
-
-  const handleAppendClipFromSource = useCallback(
-    (sourceId: string) => {
-      const src = videoEngine.sources.find((s) => s.id === sourceId);
-      if (!src) return;
-      const clip = createClipFromSource(src.id, src.duration, src.info.name);
-      setVideoClips((prev) => [...prev, clip]);
-      setSelectedClipId(clip.id);
-      setBackgroundMode('video');
-    },
-    [videoEngine.sources],
-  );
 
   const handleRemoveVideoSource = useCallback(
     (sourceId: string) => {
@@ -847,6 +828,8 @@ export function App() {
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col lg:overflow-hidden">
             {activeTab === 'lyrics' ? (
               <SubtitleEditor
+                originalRaw={originalRaw}
+                originalParsed={originalParsed}
                 translationRaw={translationRaw}
                 translationParsed={translationParsed}
                 textOverlays={textOverlays}
@@ -855,6 +838,10 @@ export function App() {
                 audioDuration={audioEngine.duration}
                 trimRange={trimRange}
                 disabled={isExporting}
+                onOriginalChange={(raw, hint) => {
+                  setOriginalRaw(raw);
+                  if (hint !== undefined) setOriginalHint(hint);
+                }}
                 onTranslationChange={(raw, hint) => {
                   setTranslationRaw(raw);
                   if (hint !== undefined) setTranslationHint(hint);
@@ -871,28 +858,15 @@ export function App() {
                 onBackgroundModeChange={handleBackgroundModeChange}
                 backgroundInfo={backgroundInfo}
                 backgroundPreviewUrl={backgroundPreviewUrl}
-                backgroundConfig={backgroundConfig}
                 onBackgroundUpload={handleBackgroundUpload}
                 onBackgroundRemove={handleBackgroundRemove}
-                onBackgroundConfigChange={(patch) =>
-                  setBackgroundConfig((prev) => ({ ...prev, ...patch }))
-                }
                 videoSources={videoEngine.sources}
-                videoClips={videoClips}
                 videoLayout={videoLayout}
-                videoCoverage={videoCoverage}
-                selectedClipId={selectedClipId}
-                videoStartOffset={videoStartOffset}
                 videoTailRepeat={videoTailRepeat}
                 videoError={videoEngine.error}
                 onAddVideoFile={(file) => void handleAddVideoFile(file)}
-                onAppendClipFromSource={handleAppendClipFromSource}
                 onRemoveVideoSource={handleRemoveVideoSource}
                 onConvertGifToMp4={videoEngine.convertSourceToMp4}
-                onUpdateClip={handleUpdateClip}
-                onDuplicateClip={handleDuplicateClip}
-                onAutoFillVideo={handleAutoFillVideo}
-                onVideoStartOffsetChange={setVideoStartOffset}
                 onVideoTailRepeatChange={setVideoTailRepeat}
                 audioInfo={audioEngine.audioInfo}
                 audioDuration={audioEngine.duration}
@@ -902,13 +876,14 @@ export function App() {
                 onToggleTrimOpen={() => setIsTrimOpen((prev) => !prev)}
                 onTrimRangeChange={handleTrimRangeChange}
                 onResetTrim={handleResetTrim}
-                songTrimStart={trimRange.start}
                 onAudioUpload={audioEngine.loadAudioFile}
-                onLoadDemoProject={loadDemoProject}
+                hasOriginalCues={originalParsed.cues.length > 0}
+                hasTranslationCues={translationParsed.cues.length > 0}
                 originalStyle={originalStyle}
                 translationStyle={translationStyle}
                 textOverlays={textOverlays}
                 selectedOverlayId={selectedOverlayId}
+                onSelectOverlay={setSelectedOverlayId}
                 onOriginalStyleChange={(patch) =>
                   setOriginalStyle((prev) => ({ ...prev, ...patch }))
                 }
@@ -916,7 +891,6 @@ export function App() {
                   setTranslationStyle((prev) => ({ ...prev, ...patch }))
                 }
                 onUpdateOverlayStyle={handleUpdateOverlayStyle}
-                onResetPositions={handleResetPositions}
                 disabled={isExporting}
               />
             )}

@@ -14,11 +14,15 @@ import type {
   TrimRange,
 } from '../types/studio';
 import { DEFAULT_TEXT_OVERLAY_STYLE } from '../types/studio';
+import { isAllowedSubtitleFile, SUBTITLE_ACCEPT } from '../utils/mediaFormats';
 import { formatTimeDisplay, resolveTextDirection } from '../utils/subtitleParser';
 
 type SimpleTextTab = 'text' | 'subtitle';
+type SubtitleTrackTab = 'original' | 'translation';
 
 interface SubtitleEditorProps {
+  originalRaw: string;
+  originalParsed: ParsedSubtitles;
   translationRaw: string;
   translationParsed: ParsedSubtitles;
   textOverlays: TextOverlay[];
@@ -27,6 +31,7 @@ interface SubtitleEditorProps {
   audioDuration: number;
   trimRange: TrimRange;
   disabled: boolean;
+  onOriginalChange: (raw: string, fileNameHint?: string) => void;
   onTranslationChange: (raw: string, fileNameHint?: string) => void;
   onAddOverlay: (overlay: TextOverlay) => void;
   onUpdateOverlay: (id: string, patch: Partial<TextOverlay>) => void;
@@ -41,6 +46,8 @@ function createOverlayId(): string {
 }
 
 export function SubtitleEditor({
+  originalRaw,
+  originalParsed,
   translationRaw,
   translationParsed,
   textOverlays,
@@ -49,6 +56,7 @@ export function SubtitleEditor({
   audioDuration,
   trimRange,
   disabled,
+  onOriginalChange,
   onTranslationChange,
   onAddOverlay,
   onUpdateOverlay,
@@ -56,11 +64,20 @@ export function SubtitleEditor({
   onSelectOverlay,
 }: SubtitleEditorProps) {
   const [tab, setTab] = useState<SimpleTextTab>('text');
+  const [subTrack, setSubTrack] = useState<SubtitleTrackTab>('original');
+  const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const safeDur = Math.max(1, audioDuration || 30);
   const rangeStart = Math.max(0, trimRange.start || 0);
   const rangeEnd = trimRange.end > rangeStart + 0.5 ? trimRange.end : safeDur;
+
+  const isTranslation = subTrack === 'translation';
+  const activeRaw = isTranslation ? translationRaw : originalRaw;
+  const activeParsed = isTranslation ? translationParsed : originalParsed;
+  const setActiveRaw = isTranslation ? onTranslationChange : onOriginalChange;
+
+  const totalSubtitleCount = originalParsed.cues.length + translationParsed.cues.length;
 
   const handleAddText = () => {
     const offsetY = Math.min(0.84, 0.72 - (textOverlays.length % 3) * 0.14);
@@ -86,8 +103,13 @@ export function SubtitleEditor({
   };
 
   const handleSubtitleFile = async (file: File) => {
+    if (!isAllowedSubtitleFile(file)) {
+      setFileError('فقط فایل زیرنویس با فرمت SRT، VTT یا LRC مجاز است.');
+      return;
+    }
+    setFileError(null);
     const content = await file.text();
-    onTranslationChange(content, file.name);
+    setActiveRaw(content, file.name);
   };
 
   return (
@@ -103,7 +125,7 @@ export function SubtitleEditor({
           role="tab"
           aria-selected={tab === 'text'}
           onClick={() => setTab('text')}
-          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${
             tab === 'text'
               ? 'bg-sky-500 text-zinc-950 shadow-sm'
               : 'text-zinc-400 hover:text-zinc-200'
@@ -123,7 +145,7 @@ export function SubtitleEditor({
           role="tab"
           aria-selected={tab === 'subtitle'}
           onClick={() => setTab('subtitle')}
-          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${
             tab === 'subtitle'
               ? 'bg-amber-400 text-zinc-950 shadow-sm'
               : 'text-zinc-400 hover:text-zinc-200'
@@ -131,9 +153,9 @@ export function SubtitleEditor({
         >
           <Subtitles className="h-4 w-4" />
           <span>زیرنویس</span>
-          {translationParsed.cues.length > 0 && (
+          {totalSubtitleCount > 0 && (
             <span className="font-latin-mono rounded-full bg-black/20 px-1.5 text-[10px]">
-              {translationParsed.cues.length}
+              {totalSubtitleCount}
             </span>
           )}
         </button>
@@ -266,10 +288,61 @@ export function SubtitleEditor({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
+          {/* Clean 2-pill selector for Original Subtitle vs Translation */}
+          <div
+            role="tablist"
+            aria-label="خط زیرنویس"
+            className="grid grid-cols-2 gap-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTrack === 'original'}
+              onClick={() => {
+                setSubTrack('original');
+                setFileError(null);
+              }}
+              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
+                subTrack === 'original'
+                  ? 'bg-white/15 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <span>زیرنویس اصلی</span>
+              {originalParsed.cues.length > 0 && (
+                <span className="font-latin-mono rounded-full bg-emerald-500/25 px-1.5 text-[10px] text-emerald-300">
+                  {originalParsed.cues.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTrack === 'translation'}
+              onClick={() => {
+                setSubTrack('translation');
+                setFileError(null);
+              }}
+              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
+                subTrack === 'translation'
+                  ? 'bg-amber-400/20 text-amber-200'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <span>ترجمه زیرنویس</span>
+              {translationParsed.cues.length > 0 && (
+                <span className="font-latin-mono rounded-full bg-amber-400/25 px-1.5 text-[10px] text-amber-200">
+                  {translationParsed.cues.length}
+                </span>
+              )}
+            </button>
+          </div>
+
           <input
             ref={fileInputRef}
             type="file"
-            accept=".srt,.vtt,.lrc,text/plain"
+            accept={SUBTITLE_ACCEPT}
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -286,15 +359,18 @@ export function SubtitleEditor({
               className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-2.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-40"
             >
               <Upload className="h-4 w-4" />
-              آپلود فایل زیرنویس (SRT / VTT / LRC)
+              {isTranslation ? 'آپلود فایل ترجمه (SRT / VTT / LRC)' : 'آپلود فایل زیرنویس (SRT / VTT / LRC)'}
             </button>
 
-            {translationRaw.trim().length > 0 && (
+            {activeRaw.trim().length > 0 && (
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => onTranslationChange('')}
-                aria-label="پاک کردن زیرنویس"
+                onClick={() => {
+                  setActiveRaw('');
+                  setFileError(null);
+                }}
+                aria-label="پاک کردن"
                 className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-rose-300 hover:bg-rose-500/15"
               >
                 <Trash2 className="h-4 w-4" />
@@ -302,21 +378,46 @@ export function SubtitleEditor({
             )}
           </div>
 
+          {fileError && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{fileError}</span>
+            </div>
+          )}
+
           <textarea
-            value={translationRaw}
+            value={activeRaw}
             disabled={disabled}
-            onChange={(e) => onTranslationChange(e.target.value)}
+            onChange={(e) => {
+              setActiveRaw(e.target.value);
+              if (fileError) setFileError(null);
+            }}
             dir="auto"
             spellCheck={false}
-            placeholder={'زیرنویس زمان‌دار را اینجا کپی/پیست کنید...\n\nمثال:\n00:00:01,000 --> 00:00:04,000\nمتن خط اول\n\n00:00:04,500 --> 00:00:08,000\nمتن خط دوم'}
-            className="studio-scroll min-h-[220px] flex-1 resize-none rounded-2xl border border-white/12 bg-[#0b0c10] p-3.5 text-base leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-amber-400 focus:outline-none disabled:opacity-50 sm:text-xs"
+            placeholder={
+              isTranslation
+                ? 'ترجمه زمان‌دار را اینجا کپی/پیست کنید...\n\nمثال:\n00:00:01,000 --> 00:00:04,000\nترجمه خط اول'
+                : 'زیرنویس زمان‌دار را اینجا کپی/پیست کنید...\n\nمثال:\n00:00:01,000 --> 00:00:04,000\nمتن خط اول'
+            }
+            className="studio-scroll min-h-[190px] flex-1 resize-none rounded-2xl border border-white/12 bg-[#0b0c10] p-3.5 text-base leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-amber-400 focus:outline-none disabled:opacity-50 sm:text-xs"
           />
 
-          {translationRaw.trim().length > 0 &&
-            (translationParsed.cues.length > 0 ? (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span>{translationParsed.cues.length} خط زیرنویس شناسایی شد</span>
+          {activeRaw.trim().length > 0 &&
+            (activeParsed.cues.length > 0 ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span>{activeParsed.cues.length} خط شناسایی شد</span>
+                </span>
+                {!isTranslation && translationParsed.cues.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSubTrack('translation')}
+                    className="rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/30"
+                  >
+                    + افزودن ترجمه
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">

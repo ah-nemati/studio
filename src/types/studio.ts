@@ -802,7 +802,7 @@ export const DEFAULT_POSITIONS: TrackPositions = {
 };
 
 export const DEFAULT_ORIGINAL_STYLE: TrackStyle = {
-  fontFamily: 'Playfair Display',
+  fontFamily: 'Vazirmatn',
   fontSize: 40,
   fontWeight: 600,
   italic: false,
@@ -853,7 +853,7 @@ export const DEFAULT_TEXT_OVERLAY_STYLE: TrackStyle = {
 };
 
 export const DEFAULT_BACKGROUND_CONFIG: BackgroundConfig = {
-  dim: 30,
+  dim: 0,
   blur: 0,
   fit: 'cover',
 };

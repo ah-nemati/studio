@@ -12,7 +12,11 @@ import {
   sampleAnimatedFrame,
 } from '../utils/animatedMedia';
 import type { BackgroundVideoFrame } from '../utils/canvasRenderer';
-import { isAnimatedCandidateFile, isAnimatedWebpFile } from '../utils/mediaFormats';
+import {
+  isAnimatedCandidateFile,
+  isAnimatedWebpFile,
+  isVideoContainerFile,
+} from '../utils/mediaFormats';
 import {
   resolveSequencePlaybackSample,
   type VideoSequenceLayout,
@@ -343,8 +347,13 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
   const addVideoFile = useCallback(async (file: File): Promise<VideoSource | null> => {
     setError(null);
 
-    // Handle animated GIF, APNG, and animated WebP natively -> works on timeline + converts to MP4!
     const isAnimated = isAnimatedCandidateFile(file) || (await isAnimatedWebpFile(file));
+    if (!isAnimated && !isVideoContainerFile(file)) {
+      setError('فقط فایل ویدیو (MP4, MOV, WebM, MKV...) یا GIF مجاز است.');
+      return null;
+    }
+
+    // Handle animated GIF, APNG, and animated WebP natively -> works on timeline + converts to MP4!
     if (isAnimated) {
       try {
         const track = await decodeAnimatedMedia(file);

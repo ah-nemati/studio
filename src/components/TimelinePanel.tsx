@@ -91,12 +91,7 @@ const ZOOM_OPTIONS = [1, 2, 4] as const;
 const MAGNETIC_SNAP_SEC = 0.3;
 
 function isAcceptedTimelineMedia(file: File): boolean {
-  return (
-    isVideoContainerFile(file) ||
-    isAnimatedCandidateFile(file) ||
-    file.type === 'image/webp' ||
-    /\.webp$/i.test(file.name)
-  );
+  return isVideoContainerFile(file) || isAnimatedCandidateFile(file);
 }
 
 type DragState =
