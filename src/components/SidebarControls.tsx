@@ -24,11 +24,7 @@ import type {
   VideoSource,
   VideoTailRepeatMode,
 } from '../types/studio';
-import {
-  DEFAULT_ORIGINAL_STYLE,
-  DEFAULT_TRANSLATION_STYLE,
-  FONT_OPTIONS,
-} from '../types/studio';
+import { FONT_OPTIONS } from '../types/studio';
 import {
   AUDIO_ACCEPT,
   IMAGE_ACCEPT,
@@ -94,101 +90,6 @@ const COLOR_SWATCHES = [
   '#fb923c',
   '#c084fc',
   '#09090b',
-];
-
-const QUICK_LOOKS = [
-  {
-    id: 'nastaliq',
-    label: 'نستعلیق',
-    preview: 'نستعلیق',
-    font: 'IranNastaliq' as const,
-    style: {
-      fontFamily: 'IranNastaliq' as const,
-      fontSize: 48,
-      fontWeight: 400 as const,
-      textColor: '#fef08a',
-      boxOpacity: 0,
-      textShadow: true,
-      textGlow: 16,
-    },
-  },
-  {
-    id: 'cinema',
-    label: 'سینمایی',
-    preview: 'وزیرمتن',
-    font: 'Vazirmatn' as const,
-    style: {
-      ...DEFAULT_ORIGINAL_STYLE,
-      fontFamily: 'Vazirmatn' as const,
-      fontSize: 40,
-      fontWeight: 700 as const,
-      textColor: '#ffffff',
-      boxOpacity: 55,
-      textShadow: true,
-      textGlow: 0,
-    },
-  },
-  {
-    id: 'insta',
-    label: 'اینستا',
-    preview: 'ساحل',
-    font: 'Sahel' as const,
-    style: {
-      ...DEFAULT_TRANSLATION_STYLE,
-      fontFamily: 'Sahel' as const,
-      fontSize: 42,
-      fontWeight: 700 as const,
-      textColor: '#fde047',
-      boxOpacity: 0,
-      textShadow: true,
-      textGlow: 8,
-    },
-  },
-  {
-    id: 'gulzar',
-    label: 'گلزار',
-    preview: 'گلزار',
-    font: 'Gulzar' as const,
-    style: {
-      fontFamily: 'Gulzar' as const,
-      fontSize: 46,
-      fontWeight: 400 as const,
-      textColor: '#fef08a',
-      boxOpacity: 0,
-      textShadow: true,
-      textGlow: 14,
-    },
-  },
-  {
-    id: 'lalezar',
-    label: 'پوستری',
-    preview: 'لاله‌زار',
-    font: 'Lalezar' as const,
-    style: {
-      fontFamily: 'Lalezar' as const,
-      fontSize: 46,
-      fontWeight: 400 as const,
-      textColor: '#38bdf8',
-      boxOpacity: 0,
-      textShadow: true,
-      textGlow: 10,
-    },
-  },
-  {
-    id: 'ruqaa',
-    label: 'رقعه',
-    preview: 'رقعه',
-    font: 'Aref Ruqaa' as const,
-    style: {
-      fontFamily: 'Aref Ruqaa' as const,
-      fontSize: 44,
-      fontWeight: 700 as const,
-      textColor: '#7dd3fc',
-      boxOpacity: 0,
-      textShadow: true,
-      textGlow: 12,
-    },
-  },
 ];
 
 export function SidebarControls({
@@ -851,32 +752,9 @@ export function SidebarControls({
         })}
       </div>
 
-      {/* 2. One-Tap Ready Looks */}
-      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
-        {QUICK_LOOKS.map((look) => (
-          <button
-            key={look.id}
-            type="button"
-            disabled={disabled}
-            onClick={() => applyPatch(look.style)}
-            className="flex min-h-[54px] min-w-[78px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-1.5 transition hover:border-sky-400/50 active:scale-[0.97]"
-          >
-            <span
-              className="text-base leading-tight"
-              style={{
-                fontFamily: `"${look.font}", "Vazirmatn", sans-serif`,
-                color: look.style.textColor,
-              }}
-            >
-              {look.preview}
-            </span>
-            <span className="text-[10px] text-zinc-400">{look.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* 3. Direct Visual Font Picker (no dropdown hiding!) */}
-      <section className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
+      {/* 2. Single Direct Visual Font Picker */}
+      <section className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
+        <span className="block text-xs font-semibold text-zinc-200">فونت</span>
         <div className="grid grid-cols-4 gap-1 rounded-xl bg-black/40 p-1">
           {(
             [
@@ -901,7 +779,7 @@ export function SidebarControls({
           ))}
         </div>
 
-        <div className="studio-scroll grid max-h-[176px] grid-cols-2 gap-1.5 overflow-y-auto pl-0.5">
+        <div className="studio-scroll grid max-h-[240px] grid-cols-2 gap-1.5 overflow-y-auto pl-0.5">
           {filteredFonts.map((opt) => {
             const selected = opt.value === activeStyle.fontFamily;
             const isPersian = opt.category === 'persian';
