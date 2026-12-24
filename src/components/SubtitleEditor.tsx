@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -43,6 +43,95 @@ let overlaySeq = 1;
 function createOverlayId(): string {
   overlaySeq += 1;
   return `ov-${Date.now().toString(36)}-${overlaySeq}`;
+}
+
+function normalizeDigits(input: string): string {
+  return input
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/٫/g, '.')
+    .replace(/،/g, ':')
+    .trim();
+}
+
+function parseFlexibleTimeInput(raw: string): number | null {
+  const cleaned = normalizeDigits(raw);
+  if (!cleaned) return null;
+  if (cleaned.includes(':')) {
+    const parts = cleaned.split(':').map((p) => Number(p.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return null;
+  }
+  const sec = Number(cleaned);
+  return Number.isFinite(sec) && sec >= 0 ? sec : null;
+}
+
+function TimeField({
+  label,
+  value,
+  disabled,
+  onCommit,
+  onSetHere,
+}: {
+  label: string;
+  value: number;
+  disabled: boolean;
+  onCommit: (seconds: number) => void;
+  onSetHere: () => void;
+}) {
+  const [draft, setDraft] = useState(() => formatTimeDisplay(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(formatTimeDisplay(value));
+    }
+  }, [value, focused]);
+
+  const commitDraft = () => {
+    setFocused(false);
+    const parsed = parseFlexibleTimeInput(draft);
+    if (parsed !== null) {
+      onCommit(parsed);
+      setDraft(formatTimeDisplay(parsed));
+    } else {
+      setDraft(formatTimeDisplay(value));
+    }
+  };
+
+  return (
+    <div className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/12 bg-black/40 px-2.5 py-1">
+      <span className="shrink-0 text-[11px] font-medium text-zinc-400">{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        dir="ltr"
+        disabled={disabled}
+        value={draft}
+        placeholder="00:00"
+        aria-label={label}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commitDraft}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.currentTarget.blur();
+          }
+        }}
+        className="font-latin-mono min-w-0 flex-1 bg-transparent text-center text-base font-semibold text-sky-200 placeholder-zinc-600 focus:outline-none sm:text-xs"
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onSetHere}
+        className="min-h-[32px] shrink-0 rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-zinc-200 transition hover:bg-sky-500 hover:text-zinc-950"
+      >
+        اینجا
+      </button>
+    </div>
+  );
 }
 
 export function SubtitleEditor({
@@ -247,37 +336,50 @@ export function SubtitleEditor({
                     </div>
 
                     {!ov.alwaysVisible && (
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <button
-                          type="button"
+                      <div className="grid grid-cols-2 gap-2">
+                        <TimeField
+                          label="از"
+                          value={ov.startTime}
                           disabled={disabled}
-                          onClick={() =>
+                          onCommit={(sec) => {
+                            const maxStart = Math.max(0, safeDur - 0.3);
+                            const nextStart = Math.max(0, Math.min(maxStart, sec));
+                            const nextEnd =
+                              ov.endTime <= nextStart + 0.2
+                                ? Math.min(safeDur, nextStart + 3)
+                                : ov.endTime;
                             onUpdateOverlay(ov.id, {
-                              startTime: Number(Math.min(ov.endTime - 0.3, currentTime).toFixed(2)),
-                            })
-                          }
-                          className="flex min-h-[40px] items-center justify-between rounded-xl border border-white/10 bg-black/35 px-3 text-zinc-200 hover:border-sky-400/50"
-                        >
-                          <span className="text-zinc-400">از اینجا</span>
-                          <span dir="ltr" className="font-latin-mono text-sky-300">
-                            {formatTimeDisplay(ov.startTime)}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
+                              startTime: Number(nextStart.toFixed(2)),
+                              endTime: Number(nextEnd.toFixed(2)),
+                            });
+                          }}
+                          onSetHere={() => {
+                            const nextStart = Math.max(0, Math.min(safeDur - 0.3, currentTime));
+                            const nextEnd =
+                              ov.endTime <= nextStart + 0.2
+                                ? Math.min(safeDur, nextStart + 3)
+                                : ov.endTime;
+                            onUpdateOverlay(ov.id, {
+                              startTime: Number(nextStart.toFixed(2)),
+                              endTime: Number(nextEnd.toFixed(2)),
+                            });
+                          }}
+                        />
+                        <TimeField
+                          label="تا"
+                          value={ov.endTime}
                           disabled={disabled}
-                          onClick={() =>
-                            onUpdateOverlay(ov.id, {
-                              endTime: Number(Math.max(ov.startTime + 0.3, currentTime).toFixed(2)),
-                            })
-                          }
-                          className="flex min-h-[40px] items-center justify-between rounded-xl border border-white/10 bg-black/35 px-3 text-zinc-200 hover:border-sky-400/50"
-                        >
-                          <span className="text-zinc-400">تا اینجا</span>
-                          <span dir="ltr" className="font-latin-mono text-sky-300">
-                            {formatTimeDisplay(ov.endTime)}
-                          </span>
-                        </button>
+                          onCommit={(sec) => {
+                            const minEnd = Math.min(safeDur, ov.startTime + 0.3);
+                            const nextEnd = Math.max(minEnd, Math.min(safeDur, sec));
+                            onUpdateOverlay(ov.id, { endTime: Number(nextEnd.toFixed(2)) });
+                          }}
+                          onSetHere={() => {
+                            const minEnd = Math.min(safeDur, ov.startTime + 0.3);
+                            const nextEnd = Math.max(minEnd, Math.min(safeDur, currentTime));
+                            onUpdateOverlay(ov.id, { endTime: Number(nextEnd.toFixed(2)) });
+                          }}
+                        />
                       </div>
                     )}
                   </div>
