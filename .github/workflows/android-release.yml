@@ -1,0 +1,176 @@
+name: Android Release APK
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install librsvg for PNG launcher icon generation
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin
+
+      - name: Download verified Persian/Nastaliq TTF fonts & generate app icons
+        run: node mobile/scripts/fetch-assets.mjs --with-icons
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript check
+        working-directory: mobile
+        run: npm run typecheck
+
+      - name: Expo Prebuild (Android)
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Configure APK signing (Cafe Bazaar Keystore Secrets if set)
+        id: signing
+        working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_STORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            {
+              echo ""
+              echo "MYAPP_UPLOAD_STORE_FILE=release.keystore"
+              echo "MYAPP_UPLOAD_KEY_ALIAS=${ANDROID_KEY_ALIAS}"
+              echo "MYAPP_UPLOAD_STORE_PASSWORD=${ANDROID_STORE_PASSWORD}"
+              echo "MYAPP_UPLOAD_KEY_PASSWORD=${ANDROID_KEY_PASSWORD}"
+            } >> android/gradle.properties
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let s = fs.readFileSync(p, "utf8");
+              const releaseCfg = [
+                "",
+                "        release {",
+                "            storeFile file(MYAPP_UPLOAD_STORE_FILE)",
+                "            storePassword MYAPP_UPLOAD_STORE_PASSWORD",
+                "            keyAlias MYAPP_UPLOAD_KEY_ALIAS",
+                "            keyPassword MYAPP_UPLOAD_KEY_PASSWORD",
+                "        }",
+              ].join("\n");
+              s = s.replace(/signingConfigs\s*\{/, "signingConfigs {" + releaseCfg);
+              s = s.replace(/(release\s*\{[\s\S]*?)signingConfig signingConfigs\.debug/, "$1signingConfig signingConfigs.release");
+              fs.writeFileSync(p, s);
+            '
+            echo "mode=release-signed" >> "$GITHUB_OUTPUT"
+            echo "label=امضاشده با Keystore رسمی کافه‌بازار" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=preview-debug-signed" >> "$GITHUB_OUTPUT"
+            echo "label=نسخه آزمایشی نصبی (امضاشده با کلید پیش‌فرض — برای انتشار کافه‌بازار Secretهای Keystore را اضافه کنید)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure Android SDK platform 36 & build-tools 36.0.0
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build Android Release APK (arm64-v8a + armeabi-v7a)
+        working-directory: mobile/android
+        env:
+          NODE_ENV: production
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+            --no-daemon \
+            --stacktrace
+
+      - name: Package APK & compute metadata
+        id: pkg
+        run: |
+          RAW_APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "ERROR: APK not found at $RAW_APK"
+            find mobile/android/app/build/outputs -type f || true
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v1.0.0-android-b${GITHUB_RUN_NUMBER}"
+          fi
+          OUT_NAME="LyricForge-Android-${TAG}.apk"
+          mkdir -p dist-apk
+          cp "$RAW_APK" "dist-apk/${OUT_NAME}"
+          SIZE_MB=$(du -m "dist-apk/${OUT_NAME}" | awk '{print $1}')
+          SHA256=$(sha256sum "dist-apk/${OUT_NAME}" | awk '{print $1}')
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=dist-apk/${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "size_mb=${SIZE_MB}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Built ${OUT_NAME} (${SIZE_MB} MB)"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.apk_name }}
+          path: ${{ steps.pkg.outputs.apk_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: "لیریک‌فورج اندروید (${{ steps.pkg.outputs.tag }})"
+          make_latest: true
+          files: ${{ steps.pkg.outputs.apk_path }}
+          body: |
+            ## نسخه اندروید لیریک‌فورج (React Native + Media3 Transformer)
+
+            - **وضعیت امضا:** ${{ steps.signing.outputs.label }}
+            - **حجم تقریبی:** حدود ${{ steps.pkg.outputs.size_mb }} مگابایت
+            - **معماری‌های پشتیبانی‌شده:** `arm64-v8a`, `armeabi-v7a` (تمام گوشی‌های اندروید ۷ تا ۱۶)
+            - **SHA-256:** `${{ steps.pkg.outputs.sha256 }}`
+
+            ### امکانات کلیدی
+            - انتخاب آهنگ (`MP3 / WAV / M4A / AAC / OGG / FLAC`) + برش لمسی شروع و پایان
+            - انتخاب عکس (`JPG / PNG / WebP`) یا ویدیو و GIF متحرک (`MP4 / MOV / WebM / MKV / GIF`)
+            - **تکرار نرم بدون پرش** (کراس‌فید خودکار انتهای ویدیوی کوتاه به ابتدا)
+            - خروجی **MP4 (H.264/AAC)** کاملاً هم‌اندازه فایل اصلی — **بدون برش، بدون تار کردن و بدون کادر سیاه**
+            - افزودن **متن دلخواه** (همیشه یا با زمان‌بندی `MM:SS`) و **زیرنویس اصلی + ترجمه** (`SRT / VTT / LRC`)
+            - بیش از **۲۰ فونت نستعلیق، فارسی و انگلیسی کاملاً آفلاین** (ایران‌نستعلیق، گلزار، وزیرمتن، ساحل، شبنم، لاله‌زار و…)
+            - ذخیره مستقیم در گالری (`Movies/LyricForge`) و اشتراک‌گذاری سریع در اینستاگرام و تلگرام
+
+            برای راهنمای امضای رسمی و آپلود در **کافه‌بازار**، فایل `mobile/README-BAZAAR.md` را ببینید.
