@@ -11,7 +11,6 @@ import {
   PauseCircle,
   Plus,
   Repeat,
-  Scissors,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -60,12 +59,6 @@ interface SidebarControlsProps {
 
   audioInfo: MediaFileInfo | null;
   audioDuration: number;
-  currentTime?: number;
-  trimRange?: { start: number; end: number };
-  isTrimOpen?: boolean;
-  onToggleTrimOpen?: () => void;
-  onTrimRangeChange?: (range: { start: number; end: number }) => void;
-  onResetTrim?: () => void;
   onAudioUpload: (file: File) => void;
 
   hasOriginalCues?: boolean;
@@ -110,12 +103,6 @@ export function SidebarControls({
   onVideoTailRepeatChange,
   audioInfo,
   audioDuration,
-  currentTime = 0,
-  trimRange,
-  isTrimOpen = false,
-  onToggleTrimOpen,
-  onTrimRangeChange,
-  onResetTrim,
   onAudioUpload,
   hasOriginalCues = false,
   hasTranslationCues = false,
@@ -176,11 +163,6 @@ export function SidebarControls({
   };
 
   if (section === 'media') {
-    const hasCustomTrim = Boolean(
-      trimRange &&
-        audioDuration > 0 &&
-        (trimRange.start > 0.05 || (trimRange.end > 0 && trimRange.end < audioDuration - 0.05)),
-    );
     const hasRealAudio = Boolean(audioInfo && !audioInfo.isDemo && audioDuration > 0);
     const hasRealImage = Boolean(backgroundInfo && !backgroundInfo.isDemo);
     const displayVideoError = localVideoError || videoError;
@@ -256,135 +238,6 @@ export function SidebarControls({
             <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
               <span>{audioError}</span>
-            </div>
-          )}
-
-          {/* Clean Song Trim Range (shown once a real song is selected) */}
-          {hasRealAudio && trimRange && onTrimRangeChange && onToggleTrimOpen && (
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={onToggleTrimOpen}
-                aria-expanded={isTrimOpen}
-                className={`flex min-h-[42px] w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                  isTrimOpen || hasCustomTrim
-                    ? 'border-amber-400/45 bg-amber-500/12 text-amber-200'
-                    : 'border-white/[0.07] bg-black/30 text-zinc-300 hover:bg-white/[0.05]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Scissors className="h-3.5 w-3.5" />
-                  برش آهنگ
-                </span>
-                <span dir="ltr" className="font-latin-mono inline-flex items-center gap-1 text-[11px] font-normal text-zinc-300">
-                  <span>{formatTimeDisplay(trimRange.start)}</span>
-                  <span>→</span>
-                  <span>{formatTimeDisplay(trimRange.end > 0 ? trimRange.end : audioDuration)}</span>
-                </span>
-              </button>
-
-              {isTrimOpen && (
-                <div className="space-y-3 rounded-xl border border-amber-400/20 bg-black/30 p-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">شروع</span>
-                      <div className="flex items-center gap-1.5">
-                        <span dir="ltr" className="font-latin-mono text-amber-200">
-                          {formatTimeDisplay(trimRange.start, true)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onTrimRangeChange({
-                              start: Number(
-                                Math.max(
-                                  0,
-                                  Math.min((trimRange.end || audioDuration) - 0.5, currentTime),
-                                ).toFixed(2),
-                              ),
-                              end: trimRange.end || audioDuration,
-                            })
-                          }
-                          className="min-h-[30px] rounded-lg bg-white/10 px-2.5 text-[11px] font-medium text-zinc-100 hover:bg-amber-400 hover:text-zinc-950"
-                        >
-                          اینجا
-                        </button>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      dir="ltr"
-                      min={0}
-                      max={Math.max(0, (trimRange.end || audioDuration) - 0.5)}
-                      step={0.1}
-                      value={trimRange.start}
-                      disabled={disabled}
-                      onChange={(e) =>
-                        onTrimRangeChange({
-                          start: Number(e.target.value),
-                          end: trimRange.end || audioDuration,
-                        })
-                      }
-                      className="studio-slider w-full"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">پایان</span>
-                      <div className="flex items-center gap-1.5">
-                        <span dir="ltr" className="font-latin-mono text-amber-200">
-                          {formatTimeDisplay(trimRange.end > 0 ? trimRange.end : audioDuration, true)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onTrimRangeChange({
-                              start: trimRange.start,
-                              end: Number(
-                                Math.min(
-                                  audioDuration,
-                                  Math.max(trimRange.start + 0.5, currentTime),
-                                ).toFixed(2),
-                              ),
-                            })
-                          }
-                          className="min-h-[30px] rounded-lg bg-white/10 px-2.5 text-[11px] font-medium text-zinc-100 hover:bg-amber-400 hover:text-zinc-950"
-                        >
-                          اینجا
-                        </button>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      dir="ltr"
-                      min={Math.min(audioDuration, trimRange.start + 0.5)}
-                      max={audioDuration}
-                      step={0.1}
-                      value={trimRange.end > 0 ? trimRange.end : audioDuration}
-                      disabled={disabled}
-                      onChange={(e) =>
-                        onTrimRangeChange({
-                          start: trimRange.start,
-                          end: Number(e.target.value),
-                        })
-                      }
-                      className="studio-slider w-full"
-                    />
-                  </div>
-
-                  {onResetTrim && hasCustomTrim && (
-                    <button
-                      type="button"
-                      onClick={onResetTrim}
-                      className="min-h-[36px] w-full rounded-xl bg-white/[0.07] text-xs font-medium text-zinc-200 hover:bg-white/12"
-                    >
-                      برگشت به کل آهنگ
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           )}
         </section>

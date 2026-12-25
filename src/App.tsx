@@ -7,11 +7,9 @@ import {
   Loader2,
   Maximize2,
   Palette,
-  Pause,
-  Play,
-  Scissors,
 } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
+import { MobileTrimmerBar } from './components/MobileTrimmerBar';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { SidebarControls } from './components/SidebarControls';
 import { SubtitleEditor } from './components/SubtitleEditor';
@@ -49,7 +47,7 @@ import {
   createDemoBackgroundDataUrl,
 } from './utils/demoAssets';
 import { isAllowedImageFile } from './utils/mediaFormats';
-import { formatTimeDisplay, parseSubtitles } from './utils/subtitleParser';
+import { parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
 import {
   buildAutoFilledClips,
@@ -695,6 +693,24 @@ export function App() {
   }, [audioEngine.duration, isExporting]);
 
   const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
+  const hasRealAudio = Boolean(
+    audioEngine.audioInfo && !audioEngine.audioInfo.isDemo && audioEngine.duration > 0,
+  );
+  const activeMobileVideoClip = useMemo(() => {
+    if (!hasActiveVideo) return null;
+    return (
+      videoLayout.items.find((it) => it.clip.id === selectedClipId) ??
+      videoLayout.items[0] ??
+      null
+    );
+  }, [hasActiveVideo, videoLayout.items, selectedClipId]);
+  const activeMobileVideoThumbnails = useMemo(() => {
+    if (!activeMobileVideoClip) return [];
+    return (
+      videoEngine.sources.find((s) => s.id === activeMobileVideoClip.clip.sourceId)?.thumbnails ??
+      []
+    );
+  }, [activeMobileVideoClip, videoEngine.sources]);
   const totalTextCount =
     originalParsed.cues.length + translationParsed.cues.length + textOverlays.length;
   const exportBadgeLabel = `REC • Full HD • ${FULLSCREEN_OUTPUT.fps} FPS`;
@@ -870,12 +886,6 @@ export function App() {
                 onVideoTailRepeatChange={setVideoTailRepeat}
                 audioInfo={audioEngine.audioInfo}
                 audioDuration={audioEngine.duration}
-                currentTime={audioEngine.currentTime}
-                trimRange={trimRange}
-                isTrimOpen={isTrimOpen}
-                onToggleTrimOpen={() => setIsTrimOpen((prev) => !prev)}
-                onTrimRangeChange={handleTrimRangeChange}
-                onResetTrim={handleResetTrim}
                 onAudioUpload={audioEngine.loadAudioFile}
                 hasOriginalCues={originalParsed.cues.length > 0}
                 hasTranslationCues={translationParsed.cues.length > 0}
@@ -927,70 +937,29 @@ export function App() {
             />
           </div>
 
-          {/* Ultra-Simple Mobile Player Bar (replaces cramped 3-track timeline on phones) */}
-          <div className="order-2 border-b border-white/[0.07] bg-[#0c0d13] px-3 py-2 lg:hidden">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={!hasAudio || isExporting}
-                onClick={() => {
-                  setIsPreviewingCut(false);
-                  void audioEngine.togglePlayPause();
-                }}
-                aria-label={audioEngine.isPlaying ? 'توقف' : 'پخش'}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 shadow active:scale-95 disabled:opacity-40"
-              >
-                {audioEngine.isPlaying ? (
-                  <Pause className="h-4.5 w-4.5 fill-current" />
-                ) : (
-                  <Play className="ml-0.5 h-4.5 w-4.5 fill-current" />
-                )}
-              </button>
-
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <input
-                  type="range"
-                  dir="ltr"
-                  min={0}
-                  max={Math.max(1, audioEngine.duration)}
-                  step={0.1}
-                  value={Math.min(audioEngine.currentTime, Math.max(1, audioEngine.duration))}
-                  disabled={!hasAudio || isExporting}
-                  onChange={(e) => {
-                    setIsPreviewingCut(false);
-                    audioEngine.seek(Number(e.target.value));
-                  }}
-                  aria-label="جابجایی زمان پخش"
-                  className="studio-slider w-full"
-                />
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                  <span dir="ltr" className="font-latin-mono tabular-nums text-zinc-200">
-                    {formatTimeDisplay(audioEngine.currentTime)} / {formatTimeDisplay(audioEngine.duration)}
-                  </span>
-                  {hasAudio && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('media');
-                        setIsTrimOpen((p) => !p);
-                      }}
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                        trimRange.start > 0.05 ||
-                        (audioEngine.duration > 0 &&
-                          trimRange.end > 0 &&
-                          trimRange.end < audioEngine.duration - 0.05)
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Scissors className="h-3 w-3" />
-                      بازه آهنگ
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          <MobileTrimmerBar
+            hasAudio={hasAudio}
+            hasRealAudio={hasRealAudio}
+            isPlaying={audioEngine.isPlaying}
+            isExporting={isExporting}
+            currentTime={audioEngine.currentTime}
+            duration={audioEngine.duration}
+            waveformPeaks={audioEngine.waveformPeaks}
+            trimRange={trimRange}
+            onTogglePlayPause={() => {
+              setIsPreviewingCut(false);
+              void audioEngine.togglePlayPause();
+            }}
+            onSeek={(t) => {
+              setIsPreviewingCut(false);
+              audioEngine.seek(t);
+            }}
+            onTrimRangeChange={handleTrimRangeChange}
+            onResetTrim={handleResetTrim}
+            activeVideoClip={activeMobileVideoClip}
+            activeVideoThumbnails={activeMobileVideoThumbnails}
+            onVideoClipTrimChange={(clipId, patch) => handleUpdateClip(clipId, patch)}
+          />
 
           <div className="order-2 hidden shrink-0 lg:block">
             <TimelinePanel

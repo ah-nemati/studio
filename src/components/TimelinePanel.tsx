@@ -134,7 +134,7 @@ export function TimelinePanel({
   textOverlays,
   trimRange,
   isTrimOpen,
-  onToggleTrimOpen,
+  onToggleTrimOpen: _onToggleTrimOpen,
   onTrimRangeChange,
   onResetTrim,
   onPreviewCut,
@@ -417,23 +417,17 @@ export function TimelinePanel({
             <span className="text-zinc-400">{formatTimeDisplay(safeDuration)}</span>
           </div>
 
-          <button
-            type="button"
-            disabled={!hasAudio || isExporting}
-            onClick={onToggleTrimOpen}
-            aria-pressed={isTrimOpen}
-            className={`inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 sm:min-h-0 sm:rounded-lg sm:py-1 ${
-              isTrimOpen || hasCustomTrim
-                ? 'border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-                : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white'
-            }`}
-          >
-            <Scissors className="h-3.5 w-3.5" />
-            <span className="sm:hidden">{hasCustomTrim ? `${songClipDuration.toFixed(0)}s` : 'بازه'}</span>
-            <span className="hidden sm:inline">
-              {hasCustomTrim ? `بازه: ${songClipDuration.toFixed(1)}s` : 'بازه آهنگ'}
-            </span>
-          </button>
+          {hasCustomTrim && (
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={onResetTrim}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40 sm:min-h-0 sm:rounded-lg"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>کل آهنگ ({songClipDuration.toFixed(1)}s)</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -782,7 +776,7 @@ export function TimelinePanel({
                   )}
                 </div>
 
-                {(isTrimOpen || hasCustomTrim) && (
+                {hasCustomTrim && (
                   <>
                     <div
                       className="pointer-events-none absolute inset-y-0 left-0 bg-black/70"
@@ -802,12 +796,12 @@ export function TimelinePanel({
                   </>
                 )}
 
-                {safeDuration > 0 && (isTrimOpen || hasCustomTrim) && (
+                {safeDuration > 0 && hasAudio && (
                   <button
                     type="button"
                     disabled={isExporting}
                     onPointerDown={(e) => beginDrag({ kind: 'song-start' }, e)}
-                    aria-label="شروع بازه آهنگ"
+                    aria-label="شروع برش آهنگ"
                     title="بکشید تا شروع آهنگ مشخص شود"
                     style={{ left: `${trimStartPct}%` }}
                     className="absolute inset-y-0 z-20 flex w-4 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-l bg-amber-400 text-zinc-950 shadow after:absolute after:-inset-x-2 after:inset-y-0 hover:bg-amber-300 sm:w-2.5"
@@ -816,12 +810,12 @@ export function TimelinePanel({
                   </button>
                 )}
 
-                {safeDuration > 0 && (isTrimOpen || hasCustomTrim) && (
+                {safeDuration > 0 && hasAudio && (
                   <button
                     type="button"
                     disabled={isExporting}
                     onPointerDown={(e) => beginDrag({ kind: 'song-end' }, e)}
-                    aria-label="پایان بازه آهنگ"
+                    aria-label="پایان برش آهنگ"
                     title="بکشید تا پایان آهنگ مشخص شود"
                     style={{ left: `${trimEndPct}%` }}
                     className="absolute inset-y-0 z-20 flex w-4 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center rounded-r bg-amber-400 text-zinc-950 shadow after:absolute after:-inset-x-2 after:inset-y-0 hover:bg-amber-300 sm:w-2.5"
