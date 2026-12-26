@@ -6,6 +6,7 @@ export interface MediaProbeResult {
   durationMs: number;
   mimeType: string;
   isAnimatedGif: boolean;
+  hasAudio?: boolean;
 }
 
 export interface ExportTextStylePayload {
@@ -55,7 +56,7 @@ export interface ExportLogoRegionPayload {
 }
 
 export interface ExportRequestPayload {
-  audioUri: string;
+  audioUri?: string;
   audioStartMs: number;
   audioEndMs: number;
   mediaType: 'image' | 'video' | 'gif';

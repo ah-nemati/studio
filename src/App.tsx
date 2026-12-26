@@ -43,10 +43,6 @@ import {
   FULLSCREEN_OUTPUT,
   getMotionLevel,
 } from './types/studio';
-import {
-  createDemoAudioBlob,
-  createDemoBackgroundDataUrl,
-} from './utils/demoAssets';
 import { isAllowedImageFile } from './utils/mediaFormats';
 import { parseSubtitles } from './utils/subtitleParser';
 import { startVideoExport, type VideoExportController } from './utils/videoExporter';
@@ -95,7 +91,7 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<StudioTab>('media');
   const aspectRatio: AspectRatioKey = '16:9';
-  const [backgroundMode, setBackgroundMode] = useState<BackgroundMediaType>('image');
+  const [backgroundMode, setBackgroundMode] = useState<BackgroundMediaType>('video');
   const [backgroundConfig] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
   const [backgroundImage, setBackgroundImage] = useState<HTMLImageElement | null>(null);
   const [backgroundPreviewUrl, setBackgroundPreviewUrl] = useState<string | null>(null);
@@ -126,6 +122,9 @@ export function App() {
   const [trimRange, setTrimRange] = useState<TrimRange>({ start: 0, end: 0 });
   const [isTrimOpen, setIsTrimOpen] = useState(false);
   const [isPreviewingCut, setIsPreviewingCut] = useState(false);
+  const [videoOnlyTime, setVideoOnlyTime] = useState(0);
+  const [videoOnlyPlaying, setVideoOnlyPlaying] = useState(false);
+  const videoOnlyTimeRef = useRef(0);
 
   const [exportSettings, setExportSettings] = useState<ExportSettings>(DEFAULT_EXPORT_SETTINGS);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -164,6 +163,9 @@ export function App() {
   );
 
   const hasActiveVideo = backgroundMode === 'video' && videoLayout.items.length > 0;
+  const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
+  const hasRealAudio = hasAudio;
+  const hasVideoOnly = !hasAudio && hasActiveVideo;
 
   // Always match the exported frame to the uploaded photo, video, or GIF's exact dimensions
   // so 100% of the media is shown with zero cropping, zero blur, and zero side bars.
@@ -239,54 +241,7 @@ export function App() {
     [],
   );
 
-  const loadDemoProject = useCallback(() => {
-    videoEngine.clearAllSources();
-    setVideoClips([]);
-    setSelectedClipId(null);
-    setVideoStartOffset(0);
-    setVideoTailRepeat('loop');
-    setBackgroundMode('image');
-
-    const demoWav = createDemoAudioBlob(24);
-    audioEngine.loadAudioBlob(
-      demoWav,
-      {
-        name: 'midnight-echoes-demo.wav',
-        size: demoWav.size,
-        isDemo: true,
-      },
-      2.2,
-    );
-
-    const demoBg = createDemoBackgroundDataUrl();
-    if (demoBg) {
-      loadImageFromSrc(
-        demoBg,
-        {
-          name: 'midnight-nebula-demo.jpg',
-          size: demoBg.length,
-          isDemo: true,
-        },
-        false,
-      );
-    }
-
-    setOriginalRaw('');
-    setOriginalHint(undefined);
-    setTranslationRaw('');
-    setTranslationHint(undefined);
-    setTextOverlays([]);
-    setSelectedOverlayId(null);
-    setPositions(DEFAULT_POSITIONS);
-    setOriginalStyle(DEFAULT_ORIGINAL_STYLE);
-    setTranslationStyle(DEFAULT_TRANSLATION_STYLE);
-  }, [audioEngine.loadAudioBlob, loadImageFromSrc, videoEngine.clearAllSources]);
-
-  useEffect(() => {
-    loadDemoProject();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
+  // Start completely clean with zero default/demo audio, photo, or video.
   useEffect(() => {
     return () => {
       if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
@@ -571,7 +526,12 @@ export function App() {
     videoEngine.pause();
     setIsPreviewingCut(false);
 
-    const dur = audioEngine.duration;
+    const dur =
+      audioEngine.duration > 0
+        ? audioEngine.duration
+        : hasActiveVideo
+          ? videoLayout.items[0]?.clipDuration ?? 0
+          : 0;
     setExportSettings((prev) => ({
       ...prev,
       useTrim: hasCustomTrim ? true : prev.useTrim,
@@ -582,14 +542,23 @@ export function App() {
       totalDuration: dur,
     });
     setIsExportModalOpen(true);
-  }, [audioEngine, videoEngine, isExporting, hasCustomTrim]);
+  }, [audioEngine, videoEngine, isExporting, hasCustomTrim, hasActiveVideo, videoLayout.items]);
 
   const getBackgroundVideoFrame = useCallback(
     (songTime: number, playing: boolean) => {
       if (!hasActiveVideo) return null;
-      return videoEngine.syncSequenceToSongTime(songTime, playing, videoLayout, videoTailRepeat);
+      const mappedTime = hasVideoOnly
+        ? Math.max(0, songTime - (videoLayout.items[0]?.clipStart ?? 0))
+        : songTime;
+      return videoEngine.syncSequenceToSongTime(
+        mappedTime,
+        playing,
+        videoLayout,
+        videoTailRepeat,
+        hasAudio,
+      );
     },
-    [hasActiveVideo, videoEngine.syncSequenceToSongTime, videoLayout, videoTailRepeat],
+    [hasActiveVideo, hasVideoOnly, videoEngine.syncSequenceToSongTime, videoLayout, videoTailRepeat, hasAudio],
   );
 
   const handleStartExport = useCallback(() => {
@@ -603,9 +572,19 @@ export function App() {
       exportDownloadUrlRef.current = null;
     }
 
-    const dur = audioEngine.duration;
-    const startSec = exportSettings.useTrim ? trimRange.start : 0;
-    const endSec = exportSettings.useTrim ? trimRange.end || dur : dur;
+    const useExternalAudio = Boolean(audioEngine.getAudioBlob());
+    const primaryClip = videoLayout.items[0];
+    const startSec = useExternalAudio
+      ? exportSettings.useTrim
+        ? trimRange.start
+        : 0
+      : primaryClip?.clipStart ?? 0;
+    const endSec = useExternalAudio
+      ? exportSettings.useTrim
+        ? trimRange.end || audioEngine.duration
+        : audioEngine.duration
+      : primaryClip?.clipEnd ?? 0;
+    const exportFps = hasActiveVideo ? FULLSCREEN_OUTPUT.fps : 24;
 
     const controller = startVideoExport({
       canvas,
@@ -615,7 +594,7 @@ export function App() {
       aspectRatio: '16:9',
       outputDims,
       quality: FULLSCREEN_OUTPUT.quality,
-      fps: FULLSCREEN_OUTPUT.fps,
+      fps: exportFps,
       compression: FULLSCREEN_OUTPUT.compression,
       trimStart: startSec,
       trimEnd: endSec,
@@ -634,7 +613,10 @@ export function App() {
       textOverlays,
       logoRegions,
       positions,
-      audioFileName: audioEngine.audioInfo?.name || 'lyric-video',
+      audioFileName:
+        audioEngine.audioInfo?.name ||
+        videoEngine.sources[0]?.info.name ||
+        'lyric-video',
       onProgress: (nextProgress) => {
         if (nextProgress.downloadUrl) {
           exportDownloadUrlRef.current = nextProgress.downloadUrl;
@@ -652,6 +634,7 @@ export function App() {
     audioEngine.audioInfo?.name,
     videoEngine.pause,
     videoEngine.sources,
+    videoLayout.items,
     videoClips,
     videoStartOffset,
     videoTailRepeat,
@@ -697,9 +680,105 @@ export function App() {
     });
   }, [audioEngine.duration, isExporting]);
 
-  const hasAudio = Boolean(audioEngine.audioInfo && audioEngine.duration > 0);
-  const hasRealAudio = Boolean(
-    audioEngine.audioInfo && !audioEngine.audioInfo.isDemo && audioEngine.duration > 0,
+  const activeVideoDuration = hasActiveVideo ? videoLayout.sequenceDuration : 0;
+  const firstClip = hasActiveVideo ? videoLayout.items[0] : null;
+  const effectiveDuration = hasVideoOnly ? activeVideoDuration : audioEngine.duration;
+  const effectiveCurrentTime = hasVideoOnly ? videoOnlyTime : audioEngine.currentTime;
+  const effectiveIsPlaying = hasVideoOnly ? videoOnlyPlaying : audioEngine.isPlaying;
+  const canExport = hasAudio || hasActiveVideo;
+
+  // Poll primary video element directly when playing in video-only mode (original video audio)
+  useEffect(() => {
+    if (!hasVideoOnly) {
+      setVideoOnlyPlaying(false);
+      return;
+    }
+    const el = videoEngine.primaryVideoRef.current;
+    if (!el) return;
+    el.muted = false;
+    const onTime = () => {
+      const t = el.currentTime || 0;
+      videoOnlyTimeRef.current = t;
+      setVideoOnlyTime(t);
+    };
+    const onPlay = () => setVideoOnlyPlaying(true);
+    const onPause = () => setVideoOnlyPlaying(false);
+    const onEnded = () => {
+      setVideoOnlyPlaying(false);
+      const start = firstClip?.clipStart ?? 0;
+      videoOnlyTimeRef.current = start;
+      setVideoOnlyTime(start);
+    };
+    let rafId = 0;
+    const syncRef = () => {
+      videoOnlyTimeRef.current = el.currentTime || 0;
+      rafId = requestAnimationFrame(syncRef);
+    };
+    rafId = requestAnimationFrame(syncRef);
+    el.addEventListener('timeupdate', onTime);
+    el.addEventListener('play', onPlay);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('ended', onEnded);
+    return () => {
+      cancelAnimationFrame(rafId);
+      el.removeEventListener('timeupdate', onTime);
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('ended', onEnded);
+    };
+  }, [hasVideoOnly, videoEngine.primaryVideoRef, firstClip?.clipStart]);
+
+  // Stop Web preview cleanly when reaching trim end in video-only mode
+  useEffect(() => {
+    if (!hasVideoOnly || !videoOnlyPlaying || !firstClip) return;
+    if (videoOnlyTime >= firstClip.clipEnd - 0.08) {
+      const el = videoEngine.primaryVideoRef.current;
+      if (el) {
+        el.pause();
+        el.currentTime = firstClip.clipStart;
+      }
+      setVideoOnlyPlaying(false);
+      videoOnlyTimeRef.current = firstClip.clipStart;
+      setVideoOnlyTime(firstClip.clipStart);
+    }
+  }, [hasVideoOnly, videoOnlyPlaying, videoOnlyTime, firstClip, videoEngine.primaryVideoRef]);
+
+  const handleUniversalTogglePlayPause = useCallback(async () => {
+    setIsPreviewingCut(false);
+    if (hasAudio) {
+      await audioEngine.togglePlayPause();
+      return;
+    }
+    if (hasActiveVideo) {
+      const el = videoEngine.primaryVideoRef.current;
+      if (!el) return;
+      el.muted = false;
+      if (el.paused || el.ended) {
+        if (firstClip && (el.currentTime < firstClip.clipStart || el.currentTime >= firstClip.clipEnd - 0.1)) {
+          el.currentTime = firstClip.clipStart;
+        }
+        await el.play().catch(() => {});
+      } else {
+        el.pause();
+      }
+    }
+  }, [hasAudio, hasActiveVideo, audioEngine, videoEngine.primaryVideoRef, firstClip]);
+
+  const handleUniversalSeek = useCallback(
+    (t: number) => {
+      setIsPreviewingCut(false);
+      if (hasAudio) {
+        audioEngine.seek(t);
+        return;
+      }
+      if (hasActiveVideo) {
+        const el = videoEngine.primaryVideoRef.current;
+        if (!el) return;
+        el.currentTime = Math.max(0, t);
+        setVideoOnlyTime(Math.max(0, t));
+      }
+    },
+    [hasAudio, hasActiveVideo, audioEngine, videoEngine.primaryVideoRef],
   );
   const activeMobileVideoClip = useMemo(() => {
     if (!hasActiveVideo) return null;
@@ -762,7 +841,7 @@ export function App() {
 
         <button
           type="button"
-          disabled={!hasAudio || isExporting}
+          disabled={!canExport || isExporting}
           onClick={handleOpenExportSettings}
           className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:px-4 sm:text-sm"
         >
@@ -892,6 +971,10 @@ export function App() {
                 audioInfo={audioEngine.audioInfo}
                 audioDuration={audioEngine.duration}
                 onAudioUpload={audioEngine.loadAudioFile}
+                onAudioRemove={() => {
+                  audioEngine.clearAudio();
+                  setTrimRange({ start: 0, end: 0 });
+                }}
                 hasOriginalCues={originalParsed.cues.length > 0}
                 hasTranslationCues={translationParsed.cues.length > 0}
                 originalStyle={originalStyle}
@@ -944,9 +1027,9 @@ export function App() {
             <PreviewCanvas
               canvasRef={canvasRef}
               outputDims={outputDims}
-              currentTime={audioEngine.currentTime}
-              currentTimeRef={audioEngine.currentTimeRef}
-              isPlaying={audioEngine.isPlaying}
+              currentTime={effectiveCurrentTime}
+              currentTimeRef={hasVideoOnly ? videoOnlyTimeRef : audioEngine.currentTimeRef}
+              isPlaying={effectiveIsPlaying}
               isExporting={isExporting}
               exportBadgeLabel={exportBadgeLabel}
               backgroundImage={backgroundMode === 'image' ? backgroundImage : null}
@@ -975,22 +1058,16 @@ export function App() {
           </div>
 
           <MobileTrimmerBar
-            hasAudio={hasAudio}
+            hasAudio={canExport}
             hasRealAudio={hasRealAudio}
-            isPlaying={audioEngine.isPlaying}
+            isPlaying={effectiveIsPlaying}
             isExporting={isExporting}
-            currentTime={audioEngine.currentTime}
-            duration={audioEngine.duration}
+            currentTime={effectiveCurrentTime}
+            duration={effectiveDuration}
             waveformPeaks={audioEngine.waveformPeaks}
             trimRange={trimRange}
-            onTogglePlayPause={() => {
-              setIsPreviewingCut(false);
-              void audioEngine.togglePlayPause();
-            }}
-            onSeek={(t) => {
-              setIsPreviewingCut(false);
-              audioEngine.seek(t);
-            }}
+            onTogglePlayPause={() => void handleUniversalTogglePlayPause()}
+            onSeek={handleUniversalSeek}
             onTrimRangeChange={handleTrimRangeChange}
             onResetTrim={handleResetTrim}
             activeVideoClip={activeMobileVideoClip}
@@ -1000,12 +1077,12 @@ export function App() {
 
           <div className="order-2 hidden shrink-0 lg:block">
             <TimelinePanel
-            isPlaying={audioEngine.isPlaying}
+            isPlaying={effectiveIsPlaying}
             isPreviewingCut={isPreviewingCut}
             isExporting={isExporting}
-            hasAudio={hasAudio}
-            currentTime={audioEngine.currentTime}
-            duration={audioEngine.duration}
+            hasAudio={canExport}
+            currentTime={effectiveCurrentTime}
+            duration={effectiveDuration}
             volume={audioEngine.volume}
             isMuted={audioEngine.isMuted}
             waveformPeaks={audioEngine.waveformPeaks}
@@ -1019,14 +1096,8 @@ export function App() {
             onResetTrim={handleResetTrim}
             onPreviewCut={() => void handlePreviewCut()}
             onStopPreviewCut={handleStopPreviewCut}
-            onTogglePlayPause={() => {
-              setIsPreviewingCut(false);
-              void audioEngine.togglePlayPause();
-            }}
-            onSeek={(t) => {
-              setIsPreviewingCut(false);
-              audioEngine.seek(t);
-            }}
+            onTogglePlayPause={() => void handleUniversalTogglePlayPause()}
+            onSeek={handleUniversalSeek}
             onVolumeChange={audioEngine.setVolume}
             onToggleMute={audioEngine.toggleMute}
             hasVideoClips={backgroundMode === 'video' && videoLayout.items.length > 0}

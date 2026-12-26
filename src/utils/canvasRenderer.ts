@@ -318,6 +318,19 @@ function drawBackground(
     glow.addColorStop(1, 'rgba(9, 9, 11, 0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, width, height);
+
+    ctx.save();
+    const refScale = Math.min(width, height) / 1080;
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(244, 244, 245, 0.8)';
+    ctx.font = `700 ${Math.max(20, Math.round(36 * refScale))}px "Vazirmatn", system-ui, sans-serif`;
+    ctx.fillText('عکس یا ویدیو را انتخاب کنید', width / 2, height / 2 - 20 * refScale);
+    ctx.fillStyle = 'rgba(161, 161, 170, 0.72)';
+    ctx.font = `400 ${Math.max(14, Math.round(22 * refScale))}px "Vazirmatn", system-ui, sans-serif`;
+    ctx.fillText('خروجی دقیقاً هم‌اندازه فایل شما و بدون برش', width / 2, height / 2 + 28 * refScale);
+    ctx.restore();
   }
 
   const dimAlpha = Math.max(0, Math.min(85, config.dim)) / 100;

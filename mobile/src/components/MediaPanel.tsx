@@ -28,6 +28,7 @@ interface MediaPanelProps {
   errorMessage: string | null;
   disabled: boolean;
   onPickAudio: () => void;
+  onRemoveAudio: () => void;
   onMediaModeChange: (mode: BackgroundMediaType) => void;
   onPickFromGallery: (mode: BackgroundMediaType) => void;
   onPickFromFiles: (mode: BackgroundMediaType) => void;
@@ -49,6 +50,7 @@ export function MediaPanel({
   errorMessage,
   disabled,
   onPickAudio,
+  onRemoveAudio,
   onMediaModeChange,
   onPickFromGallery,
   onPickFromFiles,
@@ -67,13 +69,20 @@ export function MediaPanel({
         </View>
       ) : null}
 
-      {/* Step 1: Song */}
+      {/* Step 1: Song (optional when video has its own audio) */}
       <View style={styles.card}>
-        <View style={styles.stepHeader}>
-          <View style={styles.stepBadge}>
-            <Text style={styles.stepBadgeText}>۱</Text>
+        <View style={styles.logoHeaderRow}>
+          <View style={styles.stepHeader}>
+            <View style={styles.stepBadge}>
+              <Text style={styles.stepBadgeText}>۱</Text>
+            </View>
+            <Text style={styles.stepTitle}>فایل آهنگ (اختیاری برای ویدیو)</Text>
           </View>
-          <Text style={styles.stepTitle}>فایل آهنگ</Text>
+          {audio ? (
+            <Pressable onPress={onRemoveAudio} disabled={disabled} style={styles.removeBtn}>
+              <Text style={styles.removeText}>حذف</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         <Pressable
@@ -88,7 +97,11 @@ export function MediaPanel({
             <Text style={styles.subMeta}>
               مدت: {formatTimeDisplay(audio.duration)}  •  برای تغییر ضربه بزنید
             </Text>
-          ) : null}
+          ) : (
+            <Text style={styles.subMeta}>
+              اگه آهنگی انتخاب نکنید، صدای خود ویدیو حفظ می‌شود
+            </Text>
+          )}
         </Pressable>
       </View>
 

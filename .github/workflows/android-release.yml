@@ -128,7 +128,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="v1.1.0-android-b${GITHUB_RUN_NUMBER}"
+            TAG="v1.2.0-android-b${GITHUB_RUN_NUMBER}"
           fi
           OUT_NAME="LyricForge-Android-${TAG}.apk"
           mkdir -p dist-apk

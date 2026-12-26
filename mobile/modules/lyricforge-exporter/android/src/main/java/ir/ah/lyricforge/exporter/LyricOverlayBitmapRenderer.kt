@@ -93,7 +93,7 @@ class LyricOverlayBitmapRenderer(
             }
         }
 
-        // Collect active text items and their fade alpha bucket (quantized to 20 steps for caching)
+        // Collect active text items quantized to 4 crisp fade steps (cuts ARGB_8888 allocations by ~5x)
         val active = ArrayList<Pair<RenderItemSpec, Int>>(4)
         for (item in items) {
             if (item.text.isBlank()) continue
@@ -104,14 +104,14 @@ class LyricOverlayBitmapRenderer(
             } else {
                 0f
             }
-            if (alpha > 0.01f) {
-                val bucket = (alpha * 20f).roundToInt().coerceIn(0, 20)
+            if (alpha > 0.05f) {
+                val bucket = (alpha * 4f).roundToInt().coerceIn(1, 4)
                 active.add(item to bucket)
             }
         }
 
         val gifBucket = gifRenderer?.getFrameBucket(timeMs) ?: -1L
-        val loopBucket = if (loopFrameIdx >= 0) "$loopFrameIdx:${(loopAlpha * 24f).roundToInt()}" else ""
+        val loopBucket = if (loopFrameIdx >= 0) "$loopFrameIdx:${(loopAlpha * 8f).roundToInt()}" else ""
 
         if (gifRenderer == null && loopFrameIdx < 0 && active.isEmpty()) {
             val key = "__EMPTY__"
@@ -157,7 +157,7 @@ class LyricOverlayBitmapRenderer(
         }
 
         for ((item, bucket) in active) {
-            val alpha = bucket / 20f
+            val alpha = bucket / 4f
             drawTextItem(canvas, item, alpha)
         }
 
@@ -375,7 +375,7 @@ class LyricOverlayBitmapRenderer(
                             posX = o.optDouble("posX", 0.5).toFloat().coerceIn(0.05f, 0.95f),
                             posY = o.optDouble("posY", 0.78).toFloat().coerceIn(0.05f, 0.95f),
                             direction = o.optString("direction", "auto"),
-                            fadeMs = 150L,
+                            fadeMs = 120L,
                             style = parseStyle(o.optJSONObject("style")),
                         ),
                     )

@@ -21,6 +21,7 @@ export interface AudioEngine {
   waveformPeaks: number[];
   loadAudioFile: (file: File) => void;
   loadAudioBlob: (blob: Blob, info: MediaFileInfo, initialSeekTime?: number) => void;
+  clearAudio: () => void;
   togglePlayPause: () => Promise<void>;
   pause: () => void;
   seek: (seconds: number) => void;
@@ -323,6 +324,28 @@ export function useAudioEngine(): AudioEngine {
     setIsMuted((prev) => !prev);
   }, []);
 
+  const clearAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+    audioBlobRef.current = null;
+    pendingInitialSeekRef.current = null;
+    waveformRequestIdRef.current += 1;
+    currentTimeRef.current = 0;
+    setAudioInfo(null);
+    setDuration(0);
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setWaveformPeaks([]);
+  }, []);
+
   const getAudioBlob = useCallback((): Blob | null => audioBlobRef.current, []);
 
   return {
@@ -337,6 +360,7 @@ export function useAudioEngine(): AudioEngine {
     waveformPeaks,
     loadAudioFile,
     loadAudioBlob,
+    clearAudio,
     togglePlayPause,
     pause,
     seek,

@@ -423,7 +423,7 @@ class ExportSequenceVideoSampler {
           return;
         }
         const blob = await new Promise<Blob | null>((resolve) =>
-          scratch.toBlob((b) => resolve(b), 'image/jpeg', 0.9),
+          scratch.toBlob((b) => resolve(b), 'image/jpeg', 0.82),
         );
         if (!blob) return;
 
@@ -754,7 +754,8 @@ async function negotiateWebCodecsPlan(
       bitrate: videoBitrate,
       framerate: fps,
       bitrateMode: 'variable',
-      latencyMode: 'quality',
+      // 'realtime' unlocks fast hardware H.264 encoders instead of slow multi-pass software x264
+      latencyMode: 'realtime',
       ...(cand.muxer === 'avc' ? { avc: { format: 'avc' as const } } : {}),
     };
 
@@ -825,11 +826,21 @@ async function negotiateWebCodecsPlan(
   };
 }
 
+function createSilentAudioBuffer(clipDuration: number, sampleRate = 48000): AudioBuffer {
+  const frames = Math.max(1, Math.ceil(clipDuration * sampleRate));
+  const ctx = new OfflineAudioContext(2, frames, sampleRate);
+  return ctx.createBuffer(2, frames, sampleRate);
+}
+
 async function decodeAndSliceAudio(
-  audioBlob: Blob,
+  audioBlob: Blob | null,
   clipStart: number,
   clipDuration: number,
+  allowSilentFallback = false,
 ): Promise<AudioBuffer> {
+  if (!audioBlob) {
+    return createSilentAudioBuffer(clipDuration, 48000);
+  }
   const sampleRate = 48000;
   const arrayBuffer = await audioBlob.arrayBuffer();
   const AudioCtx =
@@ -840,6 +851,11 @@ async function decodeAndSliceAudio(
   let decoded: AudioBuffer;
   try {
     decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  } catch (err) {
+    if (allowSilentFallback) {
+      return createSilentAudioBuffer(clipDuration, sampleRate);
+    }
+    throw err;
   } finally {
     await decodeCtx.close().catch(() => {});
   }
@@ -858,7 +874,8 @@ async function decodeAndSliceAudio(
 
   source.connect(gain);
   gain.connect(offlineCtx.destination);
-  source.start(0, clipStart, clipDuration);
+  const safeStart = Math.max(0, Math.min(Math.max(0, decoded.duration - 0.05), clipStart));
+  source.start(0, safeStart, Math.min(clipDuration, Math.max(0.05, decoded.duration - safeStart)));
 
   return offlineCtx.startRendering();
 }
@@ -907,13 +924,22 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
   } = options;
 
   const hasBackgroundVideo = videoSources.length > 0 && videoClips.length > 0;
+  const useOriginalVideoAudio = !audioBlob && hasBackgroundVideo;
+  const primaryVideoSrc = useOriginalVideoAudio
+    ? videoSources.find((s) => s.id === videoClips[0]?.sourceId) ?? videoSources[0]
+    : undefined;
   const outDims = explicitOutputDims ?? getExportDimensions(aspectRatio, quality);
   const refDims = outDims;
   const motionLevel = getMotionLevel(backgroundConfig, hasBackgroundVideo);
   const targetVideoBitrate = getTargetVideoBitrate(quality, fps, compression, motionLevel);
   const targetAudioBitrate = getTargetAudioBitrate(quality, compression);
+  // When no external song is added, decode original audio from the primary video clip
+  // (gracefully falling back to silence if the clip has no audio track or unsupported codec).
+  const activeAudioSourceBlob = audioBlob ?? primaryVideoSrc?.blob ?? null;
 
-  const rawDuration = Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
+  const rawAudioDur = Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
+  const rawVideoDur = primaryVideoSrc?.duration ?? 0;
+  const rawDuration = useOriginalVideoAudio ? rawVideoDur : rawAudioDur;
   const clipStart = Math.max(0, Math.min(Math.max(0, rawDuration - 0.5), trimStart));
   const clipEnd = Math.max(
     Math.min(rawDuration, clipStart + 0.5),
@@ -1022,7 +1048,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     );
   };
 
-  const runWebCodecsExport = async (plan: WebCodecsPlan, sourceBlob: Blob): Promise<void> => {
+  const runWebCodecsExport = async (plan: WebCodecsPlan, sourceBlob: Blob | null): Promise<void> => {
     const startWallMs = performance.now();
 
     onProgress(
@@ -1041,7 +1067,12 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       }),
     );
 
-    const slicedAudio = await decodeAndSliceAudio(sourceBlob, clipStart, clipDuration);
+    const slicedAudio = await decodeAndSliceAudio(
+      sourceBlob,
+      clipStart,
+      clipDuration,
+      useOriginalVideoAudio,
+    );
     if (isCancelled) return;
 
     let videoSampler: ExportSequenceVideoSampler | null = null;
@@ -1080,7 +1111,10 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     exportCanvas.height = outDims.height;
     activeExportCanvas = exportCanvas;
 
-    const exportCtx = exportCanvas.getContext('2d', { alpha: false });
+    const exportCtx = exportCanvas.getContext('2d', {
+      alpha: false,
+      willReadFrequently: logoRegions.length > 0,
+    });
     if (!exportCtx) {
       throw new Error('امکان آماده‌سازی بوم رندر ویدیو وجود ندارد.');
     }
@@ -1161,6 +1195,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     const frameDurationUs = Math.round(1_000_000 / fps);
     const keyFrameInterval = motionLevel === 'static' ? fps * 8 : fps * 4;
     let lastProgressEmitMs = 0;
+    let lastStaticKey: string | null = null;
 
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
       if (isCancelled) return;
@@ -1168,38 +1203,84 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
 
       const relSec = frameIdx / fps;
       const songTime = Math.min(clipEnd, clipStart + relSec);
-      const videoFrameData =
-        videoSampler && videoSampler.hasActiveSequence()
-          ? await videoSampler.getFrameAt(songTime)
-          : null;
-      if (isCancelled) return;
 
-      renderStudioFrame({
-        ctx: exportCtx,
-        width: refDims.width,
-        height: refDims.height,
-        currentTime: songTime,
-        backgroundImage,
-        backgroundVideo: videoFrameData,
-        backgroundConfig,
-        originalCues,
-        translationCues,
-        originalStyle,
-        translationStyle,
-        originalDirection,
-        translationDirection,
-        textOverlays,
-        logoRegions,
-        positions,
-      });
+      let skipDraw = false;
+      if (!videoSampler || !videoSampler.hasActiveSequence()) {
+        // Fast static-image frame reuse: skip full redraw + logo removal when text/fade state is unchanged
+        let activeOrigKey = '';
+        for (let i = originalCues.length - 1; i >= 0; i--) {
+          const c = originalCues[i];
+          if (songTime >= c.startTime && songTime <= c.endTime) {
+            const fadeDur = Math.min(0.15, (c.endTime - c.startTime) * 0.45);
+            const inEdge = songTime - c.startTime < fadeDur || c.endTime - songTime < fadeDur;
+            activeOrigKey = inEdge ? `${c.id}:${songTime.toFixed(2)}` : c.id;
+            break;
+          }
+        }
+        let activeTransKey = '';
+        for (let i = translationCues.length - 1; i >= 0; i--) {
+          const c = translationCues[i];
+          if (songTime >= c.startTime && songTime <= c.endTime) {
+            const fadeDur = Math.min(0.15, (c.endTime - c.startTime) * 0.45);
+            const inEdge = songTime - c.startTime < fadeDur || c.endTime - songTime < fadeDur;
+            activeTransKey = inEdge ? `${c.id}:${songTime.toFixed(2)}` : c.id;
+            break;
+          }
+        }
+        let ovKey = '';
+        for (let i = 0; i < textOverlays.length; i++) {
+          const o = textOverlays[i];
+          if (!o.visible || !o.text.trim()) continue;
+          if (o.alwaysVisible) {
+            ovKey += `${o.id}:1|`;
+          } else if (songTime >= o.startTime && songTime <= o.endTime) {
+            const f = Math.min(Math.max(0, o.fadeDuration), (o.endTime - o.startTime) * 0.45);
+            const inEdge = f > 0.005 && (songTime - o.startTime < f || o.endTime - songTime < f);
+            ovKey += inEdge ? `${o.id}:${songTime.toFixed(2)}|` : `${o.id}:1|`;
+          }
+        }
+        const staticKey = `${activeOrigKey}#${activeTransKey}#${ovKey}`;
+        if (staticKey === lastStaticKey && frameIdx > 0) {
+          skipDraw = true;
+        } else {
+          lastStaticKey = staticKey;
+        }
+      }
 
-      if (previewCtx && frameIdx % 3 === 0) {
-        previewCtx.save();
-        previewCtx.setTransform(1, 0, 0, 1, 0, 0);
-        previewCtx.imageSmoothingEnabled = true;
-        previewCtx.imageSmoothingQuality = 'high';
-        previewCtx.drawImage(exportCanvas, 0, 0, previewCanvas.width, previewCanvas.height);
-        previewCtx.restore();
+      if (!skipDraw) {
+        const videoFrameData =
+          videoSampler && videoSampler.hasActiveSequence()
+            ? await videoSampler.getFrameAt(useOriginalVideoAudio ? relSec : songTime)
+            : null;
+        if (isCancelled) return;
+
+        renderStudioFrame({
+          ctx: exportCtx,
+          width: refDims.width,
+          height: refDims.height,
+          currentTime: songTime,
+          backgroundImage,
+          backgroundVideo: videoFrameData,
+          backgroundConfig,
+          originalCues,
+          translationCues,
+          originalStyle,
+          translationStyle,
+          originalDirection,
+          translationDirection,
+          textOverlays,
+          logoRegions,
+          positions,
+        });
+
+        if (previewCtx && frameIdx % 4 === 0) {
+          previewCtx.save();
+          previewCtx.setTransform(1, 0, 0, 1, 0, 0);
+          previewCtx.imageSmoothingEnabled = true;
+          previewCtx.imageSmoothingQuality = 'high';
+          previewCtx.drawImage(exportCanvas, 0, 0, previewCanvas.width, previewCanvas.height);
+          previewCtx.restore();
+        }
       }
 
       const timestampUs = Math.round(relSec * 1_000_000);
@@ -1211,14 +1292,14 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       videoEncoder.encode(videoFrame, { keyFrame: frameIdx % keyFrameInterval === 0 });
       videoFrame.close();
 
-      while (videoEncoder.encodeQueueSize > 6) {
+      while (videoEncoder.encodeQueueSize > 14) {
         if (isCancelled) return;
         if (encoderFailure) throw encoderFailure;
         await yieldToEventLoop();
       }
 
       const wallNow = performance.now();
-      if (wallNow - lastProgressEmitMs >= 90 || frameIdx === totalFrames - 1) {
+      if (wallNow - lastProgressEmitMs >= 200 || frameIdx === totalFrames - 1) {
         lastProgressEmitMs = wallNow;
         const elapsedMs = wallNow - startWallMs;
         const fraction = (frameIdx + 1) / totalFrames;
@@ -1639,7 +1720,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
           mimeType: 'video/mp4',
           downloadUrl: null,
           fileSizeBytes: null,
-          errorMessage: 'لطفاً ابتدا یک آهنگ انتخاب کنید و بازه معتبری مشخص نمایید.',
+          errorMessage: 'لطفاً یک ویدیو یا آهنگ انتخاب کنید و بازه معتبری مشخص نمایید.',
         }),
       );
       return;
@@ -1654,7 +1735,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       ];
       await ensureFontsLoadedForStyles(usedStyles);
 
-      if (audioBlob) {
+      if (activeAudioSourceBlob) {
         const plan = await negotiateWebCodecsPlan(
           outDims.width,
           outDims.height,
@@ -1664,7 +1745,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         );
         if (plan) {
           try {
-            await runWebCodecsExport(plan, audioBlob);
+            await runWebCodecsExport(plan, activeAudioSourceBlob);
             return;
           } catch (webCodecsErr) {
             if (isCancelled) return;
@@ -1675,6 +1756,9 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
       }
 
       if (isCancelled) return;
+      if (!audioBlob) {
+        throw new Error('برای خروجی ویدیو بدون آهنگ مجزا، از مرورگر Chrome یا Edge (دارای WebCodecs) استفاده کنید.');
+      }
       await runMediaRecorderExport();
     } catch (err) {
       cleanupResources();

@@ -160,6 +160,7 @@ class LyricForgeExporterModule : Module() {
                 "durationMs" to 0L,
                 "mimeType" to mime,
                 "isAnimatedGif" to isGif,
+                "hasAudio" to false,
             )
         }
 
@@ -174,6 +175,7 @@ class LyricForgeExporterModule : Module() {
                 ?.toIntOrNull() ?: 0
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
             if (rotation == 90 || rotation == 270) {
                 val tmp = width
                 width = height
@@ -185,6 +187,7 @@ class LyricForgeExporterModule : Module() {
                 "durationMs" to max(0L, durationMs),
                 "mimeType" to mime,
                 "isAnimatedGif" to false,
+                "hasAudio" to hasAudio,
             )
         } finally {
             try {
@@ -197,18 +200,39 @@ class LyricForgeExporterModule : Module() {
     private fun prepareExportInputs(context: Context, cfg: JSONObject): PreparedExport {
         cleanupTempFiles()
 
-        val audioUri = Uri.parse(cfg.getString("audioUri"))
+        val rawAudioUri = cfg.optString("audioUri", "").trim()
+        val hasExternalAudio = rawAudioUri.isNotEmpty()
+        val audioUri = if (hasExternalAudio) Uri.parse(rawAudioUri) else null
         val audioStartMs = max(0L, cfg.optLong("audioStartMs", 0L))
         val rawAudioEndMs = cfg.optLong("audioEndMs", 0L)
-        val exportDurationMs = max(500L, rawAudioEndMs - audioStartMs)
 
         val mediaType = cfg.optString("mediaType", "image")
         val mediaUri = Uri.parse(cfg.getString("mediaUri"))
         val outWidth = makeEven(cfg.optInt("outputWidth", 1080).coerceIn(2, 1920))
         val outHeight = makeEven(cfg.optInt("outputHeight", 1920).coerceIn(2, 1920))
-        val fps = cfg.optInt("fps", 30).coerceIn(24, 30)
+        val requestedFps = cfg.optInt("fps", if (mediaType == "image") 15 else 30).coerceIn(12, 30)
         val tailRepeat = cfg.optString("tailRepeat", "loop")
         val fileName = cfg.optString("fileName", "LyricForge-${System.currentTimeMillis()}.mp4")
+
+        val vStartMs = max(0L, cfg.optLong("videoStartMs", 0L))
+        val rawVEndMs = max(vStartMs + 250L, cfg.optLong("videoEndMs", vStartMs + 5000L))
+        val clipDurMs = max(250L, rawVEndMs - vStartMs)
+
+        // When no external song is attached to a video, preserve the video's original duration & audio track!
+        val exportDurationMs = if (hasExternalAudio) {
+            max(500L, rawAudioEndMs - audioStartMs)
+        } else {
+            clipDurMs
+        }
+
+        val removeVideoAudio = hasExternalAudio
+        var srcWidth = 0
+        var srcHeight = 0
+        if (mediaType == "video") {
+            val meta = probeMediaInternal(context, mediaUri, "video")
+            srcWidth = (meta["width"] as? Int) ?: 0
+            srcHeight = (meta["height"] as? Int) ?: 0
+        }
 
         val videoItems = mutableListOf<EditedMediaItem>()
         var gifRenderer: GifFrameRenderer? = null
@@ -228,27 +252,26 @@ class LyricForgeExporterModule : Module() {
                 .build()
             videoItems.add(
                 EditedMediaItem.Builder(baseMediaItem)
-                    .setFrameRate(min(fps, 24))
+                    .setFrameRate(min(requestedFps, 20))
                     .setRemoveAudio(true)
                     .build(),
             )
         } else if (mediaType == "image") {
+            if (!hasExternalAudio) {
+                throw IllegalStateException("برای ساخت ویدیو از روی عکس، لطفاً یک آهنگ انتخاب کنید.")
+            }
             val imageItem = MediaItem.Builder()
                 .setUri(mediaUri)
                 .setImageDurationMs(exportDurationMs)
                 .build()
             videoItems.add(
                 EditedMediaItem.Builder(imageItem)
-                    .setFrameRate(fps)
+                    .setFrameRate(min(requestedFps, 15))
                     .setRemoveAudio(true)
                     .build(),
             )
         } else {
-            val vStartMs = max(0L, cfg.optLong("videoStartMs", 0L))
-            val rawVEndMs = max(vStartMs + 250L, cfg.optLong("videoEndMs", vStartMs + 5000L))
-            val clipDurMs = max(250L, rawVEndMs - vStartMs)
-
-            if (tailRepeat == "loop" && exportDurationMs > clipDurMs + 100L) {
+            if (hasExternalAudio && tailRepeat == "loop" && exportDurationMs > clipDurMs + 100L) {
                 if (clipDurMs > 2000L) {
                     loopFadeMs = min(850L, (clipDurMs * 0.2f).toLong())
                     loopClipDurationMs = clipDurMs
@@ -270,7 +293,7 @@ class LyricForgeExporterModule : Module() {
                         .build()
                     videoItems.add(
                         EditedMediaItem.Builder(segItem)
-                            .setRemoveAudio(true)
+                            .setRemoveAudio(removeVideoAudio)
                             .build(),
                     )
                     remainingMs -= segDurMs
@@ -289,11 +312,11 @@ class LyricForgeExporterModule : Module() {
                     .build()
                 videoItems.add(
                     EditedMediaItem.Builder(segItem)
-                        .setRemoveAudio(true)
+                        .setRemoveAudio(removeVideoAudio)
                         .build(),
                 )
                 val holdMs = exportDurationMs - segDurMs
-                if (holdMs > 80L) {
+                if (hasExternalAudio && holdMs > 80L) {
                     val lastFrameFile = extractLastFramePng(context, mediaUri, max(vStartMs, vStartMs + segDurMs - 60L))
                     val holdItem = MediaItem.Builder()
                         .setUri(Uri.fromFile(lastFrameFile))
@@ -301,7 +324,7 @@ class LyricForgeExporterModule : Module() {
                         .build()
                     videoItems.add(
                         EditedMediaItem.Builder(holdItem)
-                            .setFrameRate(fps)
+                            .setFrameRate(min(requestedFps, 24))
                             .setRemoveAudio(true)
                             .build(),
                     )
@@ -309,21 +332,23 @@ class LyricForgeExporterModule : Module() {
             }
         }
 
-        val audioMediaItem = MediaItem.Builder()
-            .setUri(audioUri)
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(audioStartMs)
-                    .setEndPositionMs(audioStartMs + exportDurationMs)
-                    .build(),
-            )
-            .build()
-        val audioEditedItem = EditedMediaItem.Builder(audioMediaItem)
-            .setRemoveVideo(true)
-            .build()
-
         val videoSequence = EditedMediaItemSequence.Builder(videoItems).build()
-        val audioSequence = EditedMediaItemSequence.Builder(listOf(audioEditedItem)).build()
+        val sequences = mutableListOf(videoSequence)
+        if (audioUri != null) {
+            val audioMediaItem = MediaItem.Builder()
+                .setUri(audioUri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(audioStartMs)
+                        .setEndPositionMs(audioStartMs + exportDurationMs)
+                        .build(),
+                )
+                .build()
+            val audioEditedItem = EditedMediaItem.Builder(audioMediaItem)
+                .setRemoveVideo(true)
+                .build()
+            sequences.add(EditedMediaItemSequence.Builder(listOf(audioEditedItem)).build())
+        }
 
         val renderItems = LyricOverlayBitmapRenderer.parseItems(
             cfg.optJSONArray("cues"),
@@ -344,37 +369,45 @@ class LyricForgeExporterModule : Module() {
             loopOpeningFrames = cleanedFrames
         }
 
-        val overlay = LyricOverlayBitmapRenderer(
-            context = context,
-            outWidth = outWidth,
-            outHeight = outHeight,
-            items = renderItems,
-            gifRenderer = gifRenderer,
-            logoRegions = logoRegions,
-            loopOpeningFrames = loopOpeningFrames,
-            loopClipDurationMs = loopClipDurationMs,
-            loopFadeMs = loopFadeMs,
-        )
+        val needsPresentation = mediaType != "video" ||
+            srcWidth <= 0 || srcHeight <= 0 ||
+            srcWidth != outWidth || srcHeight != outHeight
+        val needsLogoGl = mediaType != "gif" && logoRegions.isNotEmpty()
+        val needsOverlay = renderItems.isNotEmpty() || gifRenderer != null || loopOpeningFrames.isNotEmpty()
 
-        val presentation = Presentation.createForWidthAndHeight(
-            outWidth,
-            outHeight,
-            Presentation.LAYOUT_SCALE_TO_FIT,
-        )
-        val overlayEffect = OverlayEffect(ImmutableList.of<TextureOverlay>(overlay))
-        val videoEffects = mutableListOf<Effect>(presentation)
-        if (mediaType != "gif" && logoRegions.isNotEmpty()) {
-            videoEffects.add(LogoRemovalGlEffect(logoRegions))
+        val compositionBuilder = Composition.Builder(sequences)
+        if (needsPresentation || needsLogoGl || needsOverlay) {
+            val videoEffects = mutableListOf<Effect>()
+            if (needsPresentation) {
+                videoEffects.add(
+                    Presentation.createForWidthAndHeight(
+                        outWidth,
+                        outHeight,
+                        Presentation.LAYOUT_SCALE_TO_FIT,
+                    ),
+                )
+            }
+            if (needsLogoGl) {
+                videoEffects.add(LogoRemovalGlEffect(logoRegions))
+            }
+            if (needsOverlay) {
+                val overlay = LyricOverlayBitmapRenderer(
+                    context = context,
+                    outWidth = outWidth,
+                    outHeight = outHeight,
+                    items = renderItems,
+                    gifRenderer = gifRenderer,
+                    logoRegions = logoRegions,
+                    loopOpeningFrames = loopOpeningFrames,
+                    loopClipDurationMs = loopClipDurationMs,
+                    loopFadeMs = loopFadeMs,
+                )
+                videoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(overlay)))
+            }
+            compositionBuilder.setEffects(Effects(emptyList(), videoEffects))
         }
-        videoEffects.add(overlayEffect)
-        val effects = Effects(
-            emptyList(),
-            videoEffects,
-        )
 
-        val composition = Composition.Builder(listOf(videoSequence, audioSequence))
-            .setEffects(effects)
-            .build()
+        val composition = compositionBuilder.build()
 
         val exportDir = File(context.cacheDir, "lyricforge_exports").apply { mkdirs() }
         val outputFile = File(exportDir, fileName)
@@ -519,25 +552,33 @@ class LyricForgeExporterModule : Module() {
         fadeMs: Long,
         outWidth: Int,
     ): List<Bitmap> {
-        val count = 10
+        val count = 6
         val frames = ArrayList<Bitmap>(count)
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, videoUri)
-            val targetW = min(outWidth, 540)
+            val targetW = min(outWidth, 480)
             for (i in 0 until count) {
                 val offsetMs = (fadeMs * i) / (count - 1).coerceAtLeast(1)
-                val raw = retriever.getFrameAtTime(
-                    (startMs + offsetMs) * 1000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST,
-                ) ?: retriever.getFrameAtTime(
-                    (startMs + offsetMs) * 1000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                )
+                val timeUs = (startMs + offsetMs) * 1000L
+                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    retriever.getScaledFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST,
+                        targetW,
+                        targetW * 2,
+                    )
+                } else {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                } ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 if (raw != null) {
                     val scale = targetW.toFloat() / raw.width.coerceAtLeast(1)
                     val targetH = (raw.height * scale).toInt().coerceAtLeast(2)
-                    val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
+                    val scaled = if (raw.width > targetW + 24) {
+                        Bitmap.createScaledBitmap(raw, targetW, targetH, true)
+                    } else {
+                        raw
+                    }
                     val rgb565 = scaled.copy(Bitmap.Config.RGB_565, false)
                     if (scaled !== raw && scaled !== rgb565) scaled.recycle()
                     if (raw !== rgb565) raw.recycle()

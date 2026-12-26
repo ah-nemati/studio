@@ -49,7 +49,8 @@ export function TrimmerBar({
   const [mode, setMode] = useState<'song' | 'video'>('song');
   const [trackW, setTrackW] = useState(1);
 
-  const activeMode: 'song' | 'video' = mode === 'video' && hasVideo ? 'video' : 'song';
+  const activeMode: 'song' | 'video' =
+    !hasAudio && hasVideo ? 'video' : mode === 'video' && hasVideo ? 'video' : 'song';
   const isVideo = activeMode === 'video';
   const totalDur = isVideo ? Math.max(0, videoDuration) : Math.max(0, audioDuration);
   const trim = isVideo ? videoTrim : audioTrim;
@@ -158,7 +159,7 @@ export function TrimmerBar({
   };
 
   const handleTrackPress = (evt: { nativeEvent: { locationX: number } }) => {
-    if (disabled || isVideo || totalDur <= 0) return;
+    if (disabled || totalDur <= 0 || (!hasAudio && !isVideo)) return;
     const frac = Math.max(0, Math.min(1, evt.nativeEvent.locationX / trackW));
     onSeek(frac * totalDur);
   };
@@ -170,8 +171,8 @@ export function TrimmerBar({
         <View style={styles.controlsRight}>
           <Pressable
             onPress={onTogglePlay}
-            disabled={!hasAudio || disabled}
-            style={[styles.playBtn, (!hasAudio || disabled) && styles.btnDisabled]}
+            disabled={(!hasAudio && !hasVideo) || disabled}
+            style={[styles.playBtn, ((!hasAudio && !hasVideo) || disabled) && styles.btnDisabled]}
           >
             <Text style={styles.playIcon}>{isPlaying ? '❚❚' : '▶'}</Text>
           </Pressable>
@@ -192,7 +193,7 @@ export function TrimmerBar({
               <Text style={styles.resetText}>کامل</Text>
             </Pressable>
           )}
-          {hasVideo && (
+          {hasVideo && hasAudio && (
             <View style={styles.switchWrap}>
               <Pressable
                 onPress={() => setMode('song')}

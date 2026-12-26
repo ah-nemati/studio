@@ -193,23 +193,20 @@ private class LogoRemovalShaderProgram(
                     float dist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
                     if (dist > 0.0) return baseColor;
 
-                    vec2 blurStep = uTexelSize * (2.5 + strength * 14.0);
-                    vec3 acc = vec3(0.0);
-                    float wSum = 0.0;
-                    for (int iy = -2; iy <= 2; iy++) {
-                        float fy = float(iy);
-                        float wy = (iy == 0) ? 0.40 : ((iy == -1 || iy == 1) ? 0.24 : 0.06);
-                        for (int ix = -2; ix <= 2; ix++) {
-                            float fx = float(ix);
-                            float wx = (ix == 0) ? 0.40 : ((ix == -1 || ix == 1) ? 0.24 : 0.06);
-                            float w = wx * wy;
-                            vec2 sc = clamp(p + vec2(fx, fy) * blurStep, vec2(0.0), vec2(1.0));
-                            acc += texture2D(uTexSampler, sc).rgb * w;
-                            wSum += w;
-                        }
-                    }
+                    vec2 blurStep = uTexelSize * (3.0 + strength * 15.0);
+                    vec2 diagStep = blurStep * 0.7071;
+                    // Fast 9-tap Gaussian-weighted cross/diagonal kernel (~2.8x faster than 5x5 on mobile GPUs)
+                    vec3 acc = texture2D(uTexSampler, p).rgb * 0.22;
+                    acc += texture2D(uTexSampler, clamp(p + vec2( blurStep.x, 0.0), vec2(0.0), vec2(1.0))).rgb * 0.12;
+                    acc += texture2D(uTexSampler, clamp(p + vec2(-blurStep.x, 0.0), vec2(0.0), vec2(1.0))).rgb * 0.12;
+                    acc += texture2D(uTexSampler, clamp(p + vec2(0.0,  blurStep.y), vec2(0.0), vec2(1.0))).rgb * 0.12;
+                    acc += texture2D(uTexSampler, clamp(p + vec2(0.0, -blurStep.y), vec2(0.0), vec2(1.0))).rgb * 0.12;
+                    acc += texture2D(uTexSampler, clamp(p + vec2( diagStep.x,  diagStep.y), vec2(0.0), vec2(1.0))).rgb * 0.075;
+                    acc += texture2D(uTexSampler, clamp(p + vec2(-diagStep.x,  diagStep.y), vec2(0.0), vec2(1.0))).rgb * 0.075;
+                    acc += texture2D(uTexSampler, clamp(p + vec2( diagStep.x, -diagStep.y), vec2(0.0), vec2(1.0))).rgb * 0.075;
+                    acc += texture2D(uTexSampler, clamp(p + vec2(-diagStep.x, -diagStep.y), vec2(0.0), vec2(1.0))).rgb * 0.075;
                     float edgeAlpha = clamp(-dist / max(0.002, min(rw, rh) * 0.08), 0.0, 1.0);
-                    return mix(baseColor, acc / max(0.0001, wSum), edgeAlpha);
+                    return mix(baseColor, acc, edgeAlpha);
                 }
 
                 // Delogo mode: 4-edge harmonic interpolation ignoring screen-edge borders

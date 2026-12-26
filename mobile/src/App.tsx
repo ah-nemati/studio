@@ -119,15 +119,35 @@ function StudioApp() {
   const audioPlayer = useAudioPlayer(audio?.uri ?? null, { updateInterval: 100 });
   const audioStatus = useAudioPlayerStatus(audioPlayer);
 
-  // Dual muted VideoView players for seamless zero-jump loop crossfade preview
+  // Dual VideoView players: unmute primaryVideo when no external song is added so the video's original audio plays!
   const primaryVideo = useVideoPlayer(media?.kind === 'video' ? media.uri : null, (p) => {
-    p.muted = true;
+    p.muted = Boolean(audio);
     p.loop = false;
   });
   const secondaryVideo = useVideoPlayer(media?.kind === 'video' ? media.uri : null, (p) => {
     p.muted = true;
     p.loop = false;
   });
+
+  // Track video-only playback position & play state when no external song is loaded
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+
+  useEffect(() => {
+    primaryVideo.muted = Boolean(audio);
+  }, [audio, primaryVideo]);
+
+  useEffect(() => {
+    if (audio || media?.kind !== 'video') {
+      setVideoPlaying(false);
+      return;
+    }
+    const id = setInterval(() => {
+      setVideoTime(primaryVideo.currentTime || 0);
+      setVideoPlaying(Boolean(primaryVideo.playing));
+    }, 100);
+    return () => clearInterval(id);
+  }, [audio, media?.kind, primaryVideo]);
 
   // Update real duration if audio probe returned 0
   useEffect(() => {
@@ -142,17 +162,18 @@ function StudioApp() {
   const activeAudioStart = Math.max(0, Math.min(safeAudioDur, audioTrim.start));
   const activeAudioEnd =
     audioTrim.end > activeAudioStart + 0.4 ? Math.min(safeAudioDur, audioTrim.end) : safeAudioDur;
-  const currentTime = audioStatus.currentTime || 0;
-  const isPlaying = audioStatus.playing;
+  const hasVideoOnly = !audio && media?.kind === 'video';
+  const currentTime = hasVideoOnly ? videoTime : audioStatus.currentTime || 0;
+  const isPlaying = hasVideoOnly ? videoPlaying : audioStatus.playing;
 
   // Enforce song trim boundaries during live preview playback
   useEffect(() => {
-    if (!audio || !isPlaying || safeAudioDur <= 0) return;
-    if (currentTime >= activeAudioEnd - 0.08) {
+    if (!audio || !audioStatus.playing || safeAudioDur <= 0) return;
+    if ((audioStatus.currentTime || 0) >= activeAudioEnd - 0.08) {
       audioPlayer.pause();
       audioPlayer.seekTo(activeAudioStart);
     }
-  }, [audio, isPlaying, currentTime, activeAudioStart, activeAudioEnd, safeAudioDur, audioPlayer]);
+  }, [audio, audioStatus.playing, audioStatus.currentTime, activeAudioStart, activeAudioEnd, safeAudioDur, audioPlayer]);
 
   // Sync dual video decks to song playhead with smooth 0.85s crossfade wrap
   const safeVideoMax = media?.kind === 'video' ? getMaxSafeVideoTime(media.duration) : 0;
@@ -161,12 +182,30 @@ function StudioApp() {
     videoTrim.end > clipStart + 0.25 ? Math.min(safeVideoMax, videoTrim.end) : safeVideoMax;
   const clipLen = Math.max(0, clipEnd - clipStart);
 
+  // Enforce video trim end boundary in video-only mode
+  useEffect(() => {
+    if (!hasVideoOnly || !videoPlaying || clipLen <= 0.1) return;
+    if (videoTime >= clipEnd - 0.08) {
+      primaryVideo.pause();
+      primaryVideo.currentTime = clipStart;
+      setVideoTime(clipStart);
+      setVideoPlaying(false);
+    }
+  }, [hasVideoOnly, videoPlaying, videoTime, clipStart, clipEnd, clipLen, primaryVideo]);
+
   const lastPrimarySeekRef = useRef(-1);
   const lastSecondarySeekRef = useRef(-1);
 
   useEffect(() => {
     if (!media || media.kind !== 'video' || clipLen <= 0.1) {
       setSecondaryOpacity(0);
+      return;
+    }
+
+    // In video-only mode, primaryVideo plays natively with its own audio track
+    if (!audio) {
+      setSecondaryOpacity(0);
+      if (secondaryVideo.playing) secondaryVideo.pause();
       return;
     }
 
@@ -245,6 +284,7 @@ function StudioApp() {
       }
     }
   }, [
+    audio,
     media,
     tailRepeat,
     clipStart,
@@ -440,23 +480,58 @@ function StudioApp() {
   }, []);
 
   const handleTogglePlay = useCallback(() => {
-    if (!audio) return;
-    if (isPlaying) {
-      audioPlayer.pause();
-    } else {
-      if (currentTime < activeAudioStart || currentTime >= activeAudioEnd - 0.1) {
-        audioPlayer.seekTo(activeAudioStart);
+    if (audio) {
+      if (isPlaying) {
+        audioPlayer.pause();
+      } else {
+        if (currentTime < activeAudioStart || currentTime >= activeAudioEnd - 0.1) {
+          audioPlayer.seekTo(activeAudioStart);
+        }
+        audioPlayer.play();
       }
-      audioPlayer.play();
+      return;
     }
-  }, [audio, isPlaying, currentTime, activeAudioStart, activeAudioEnd, audioPlayer]);
+    if (media?.kind === 'video') {
+      if (videoPlaying) {
+        primaryVideo.pause();
+        setVideoPlaying(false);
+      } else {
+        if (videoTime < clipStart || videoTime >= clipEnd - 0.1) {
+          primaryVideo.currentTime = clipStart;
+          setVideoTime(clipStart);
+        }
+        primaryVideo.play();
+        setVideoPlaying(true);
+      }
+    }
+  }, [
+    audio,
+    media?.kind,
+    isPlaying,
+    videoPlaying,
+    videoTime,
+    clipStart,
+    clipEnd,
+    currentTime,
+    activeAudioStart,
+    activeAudioEnd,
+    audioPlayer,
+    primaryVideo,
+  ]);
 
   const handleSeek = useCallback(
     (seconds: number) => {
-      if (!audio) return;
-      audioPlayer.seekTo(Math.max(0, Math.min(safeAudioDur, seconds)));
+      if (audio) {
+        audioPlayer.seekTo(Math.max(0, Math.min(safeAudioDur, seconds)));
+        return;
+      }
+      if (media?.kind === 'video') {
+        const clamped = Math.max(0, Math.min(safeVideoMax, seconds));
+        primaryVideo.currentTime = clamped;
+        setVideoTime(clamped);
+      }
     },
-    [audio, safeAudioDur, audioPlayer],
+    [audio, media?.kind, safeAudioDur, safeVideoMax, audioPlayer, primaryVideo],
   );
 
   const handleResetTrim = useCallback(
@@ -470,15 +545,17 @@ function StudioApp() {
     [media, safeAudioDur],
   );
 
+  const canExport = Boolean(media && (media.kind === 'video' || audio));
+
   const handleStartExport = useCallback(async () => {
-    if (!audio) {
-      setActiveTab('media');
-      Alert.alert('آهنگ انتخاب نشده', 'ابتدا فایل آهنگ را انتخاب کنید.');
-      return;
-    }
     if (!media) {
       setActiveTab('media');
       Alert.alert('عکس یا ویدیو انتخاب نشده', 'ابتدا یک عکس، ویدیو یا GIF انتخاب کنید.');
+      return;
+    }
+    if (!audio && media.kind !== 'video') {
+      setActiveTab('media');
+      Alert.alert('آهنگ انتخاب نشده', 'برای ساخت ویدیو از روی عکس یا GIF، ابتدا یک آهنگ انتخاب کنید.');
       return;
     }
 
@@ -495,18 +572,26 @@ function StudioApp() {
       }
     }
 
-    const startSec = Math.max(0, activeAudioStart);
-    const endSec = activeAudioEnd > startSec + 0.4 ? activeAudioEnd : Math.max(startSec + 1, safeAudioDur);
+    const useExternalAudio = Boolean(audio);
+    const startSec = useExternalAudio ? Math.max(0, activeAudioStart) : Math.max(0, clipStart);
+    const endSec = useExternalAudio
+      ? activeAudioEnd > startSec + 0.4
+        ? activeAudioEnd
+        : Math.max(startSec + 1, safeAudioDur)
+      : clipEnd > startSec + 0.25
+        ? clipEnd
+        : Math.max(startSec + 0.5, safeVideoMax);
     const exportDurSec = Math.max(0.5, endSec - startSec);
     const dims = computeMatchedOutputDimensions(media.width, media.height);
 
-    const safeBase = audio.name
+    const nameSource = audio?.name || media.name;
+    const safeBase = nameSource
       .replace(/\.[^.]+$/, '')
       .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '-')
       .slice(0, 32);
     const fileName = `${safeBase || 'LyricForge'}-${dims.width}x${dims.height}.mp4`;
 
-    // Shift subtitles & timed overlays relative to trimmed song start
+    // Shift subtitles & timed overlays relative to trimmed start
     const cuePayloads = [
       ...originalParsed.cues
         .filter((c) => c.endTime > startSec && c.startTime < endSec)
@@ -568,14 +653,14 @@ function StudioApp() {
     await activateKeepAwakeAsync('export').catch(() => {});
     try {
       const result = await exportVideo({
-        audioUri: audio.uri,
-        audioStartMs: Math.round(startSec * 1000),
-        audioEndMs: Math.round(endSec * 1000),
+        audioUri: audio?.uri ?? '',
+        audioStartMs: useExternalAudio ? Math.round(startSec * 1000) : 0,
+        audioEndMs: useExternalAudio ? Math.round(endSec * 1000) : 0,
         mediaType: media.kind,
         mediaUri: media.uri,
         outputWidth: dims.width,
         outputHeight: dims.height,
-        fps: media.kind === 'gif' ? 24 : 30,
+        fps: media.kind === 'image' ? 15 : 24,
         videoStartMs: Math.round(clipStart * 1000),
         videoEndMs: Math.round(clipEnd * 1000),
         tailRepeat,
@@ -626,6 +711,7 @@ function StudioApp() {
     logoRegions,
     clipStart,
     clipEnd,
+    safeVideoMax,
     tailRepeat,
     audioPlayer,
     primaryVideo,
@@ -670,10 +756,10 @@ function StudioApp() {
           <Text style={styles.brand}>لیریک‌فورج</Text>
           <Pressable
             onPress={handleStartExport}
-            disabled={isExporting || !audio || !media}
+            disabled={isExporting || !canExport}
             style={[
               styles.exportBtn,
-              (!audio || !media || isExporting) && styles.exportBtnDisabled,
+              (!canExport || isExporting) && styles.exportBtnDisabled,
             ]}
           >
             <Text style={styles.exportBtnText}>خروجی MP4</Text>
@@ -743,6 +829,11 @@ function StudioApp() {
               errorMessage={mediaError}
               disabled={isExporting}
               onPickAudio={handlePickAudio}
+              onRemoveAudio={() => {
+                audioPlayer.pause();
+                setAudio(null);
+                setAudioTrim({ start: 0, end: 0 });
+              }}
               onMediaModeChange={setMediaMode}
               onPickFromGallery={handlePickFromGallery}
               onPickFromFiles={handlePickFromFiles}

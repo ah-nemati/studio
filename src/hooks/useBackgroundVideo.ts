@@ -32,8 +32,9 @@ function keepDeckSynced(
   playbackRate: number,
   seekThreshold = 0.025,
   driftThreshold = 1.1,
+  shouldMute = true,
 ): void {
-  if (!video.muted) video.muted = true;
+  if (video.muted !== shouldMute) video.muted = shouldMute;
   if (!video.playsInline) video.playsInline = true;
 
   if (shouldPlay) {
@@ -264,6 +265,7 @@ export interface BackgroundVideoEngine {
     isPlaying: boolean,
     layout: VideoSequenceLayout,
     tailRepeat: VideoTailRepeatMode,
+    muteVideoAudio?: boolean,
   ) => BackgroundVideoFrame | null;
 }
 
@@ -522,6 +524,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
       isPlaying: boolean,
       layout: VideoSequenceLayout,
       tailRepeat: VideoTailRepeatMode,
+      muteVideoAudio = true,
     ): BackgroundVideoFrame | null => {
       isSongPlayingRef.current = isPlaying;
       const primaryEl = primaryVideoRef.current;
@@ -535,6 +538,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
         clipSample: typeof sample.primary,
         deckKey: 'primary' | 'secondary',
         el: HTMLVideoElement | null,
+        muteThisDeck: boolean,
       ): { source: HTMLVideoElement | ImageBitmap; width?: number; height?: number } | null => {
         const src = sourcesRef.current.find((s) => s.id === clipSample.sourceId);
         if (!src) return null;
@@ -557,6 +561,7 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
           clipSample.playbackRate,
           seekThreshold,
           1.1,
+          muteThisDeck,
         );
         return el.readyState >= 2 && el.videoWidth > 0 ? { source: el } : null;
       };
@@ -568,10 +573,10 @@ export function useBackgroundVideo(): BackgroundVideoEngine {
       const pKey = primaryOnA ? 'primary' : 'secondary';
       const sKey = primaryOnA ? 'secondary' : 'primary';
 
-      const primaryRes = resolveOne(sample.primary, pKey, pEl);
+      const primaryRes = resolveOne(sample.primary, pKey, pEl, muteVideoAudio);
 
       if (sample.secondary) {
-        const secondaryRes = resolveOne(sample.secondary, sKey, sEl !== pEl ? sEl : null);
+        const secondaryRes = resolveOne(sample.secondary, sKey, sEl !== pEl ? sEl : null, true);
         if (primaryRes && secondaryRes) {
           return {
             primary: primaryRes.source,

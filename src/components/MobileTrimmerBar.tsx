@@ -50,7 +50,8 @@ export function MobileTrimmerBar({
   const [mode, setMode] = useState<TrimMode>('song');
 
   const hasVideo = Boolean(activeVideoClip && activeVideoClip.maxSafeTime > 0.3);
-  const activeMode: TrimMode = mode === 'video' && hasVideo ? 'video' : 'song';
+  const activeMode: TrimMode =
+    !hasRealAudio && hasVideo ? 'video' : mode === 'video' && hasVideo ? 'video' : 'song';
   const showTrimmer = hasRealAudio || hasVideo;
 
   // Values for the currently selected trim bar (song vs video clip)

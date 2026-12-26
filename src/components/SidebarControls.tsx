@@ -62,6 +62,7 @@ interface SidebarControlsProps {
   audioInfo: MediaFileInfo | null;
   audioDuration: number;
   onAudioUpload: (file: File) => void;
+  onAudioRemove: () => void;
 
   hasOriginalCues?: boolean;
   hasTranslationCues?: boolean;
@@ -112,6 +113,7 @@ export function SidebarControls({
   audioInfo,
   audioDuration,
   onAudioUpload,
+  onAudioRemove,
   hasOriginalCues = false,
   hasTranslationCues = false,
   originalStyle,
@@ -177,25 +179,36 @@ export function SidebarControls({
   };
 
   if (section === 'media') {
-    const hasRealAudio = Boolean(audioInfo && !audioInfo.isDemo && audioDuration > 0);
-    const hasRealImage = Boolean(backgroundInfo && !backgroundInfo.isDemo);
+    const hasRealAudio = Boolean(audioInfo && audioDuration > 0);
+    const hasRealImage = Boolean(backgroundInfo);
     const displayVideoError = localVideoError || videoError;
 
     return (
       <div className="studio-scroll flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5 sm:p-4">
-        {/* Card 1: Audio Song */}
+        {/* Card 1: Audio Song (optional for video) */}
         <section className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-sm font-bold text-white">
               <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-400/20 text-xs font-bold text-amber-300">
                 ۱
               </span>
-              آهنگ
+              آهنگ <span className="text-[11px] font-normal text-zinc-400">(اختیاری برای ویدیو)</span>
             </h2>
             {hasRealAudio && (
-              <span dir="ltr" className="font-latin-mono rounded-lg bg-white/[0.07] px-2 py-0.5 text-[11px] text-amber-200">
-                {formatTimeDisplay(audioDuration)}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span dir="ltr" className="font-latin-mono rounded-lg bg-white/[0.07] px-2 py-0.5 text-[11px] text-amber-200">
+                  {formatTimeDisplay(audioDuration)}
+                </span>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={onAudioRemove}
+                  aria-label="حذف آهنگ"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             )}
           </div>
 
