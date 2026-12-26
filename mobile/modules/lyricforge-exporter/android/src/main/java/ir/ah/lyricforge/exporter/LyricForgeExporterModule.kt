@@ -329,12 +329,28 @@ class LyricForgeExporterModule : Module() {
             cfg.optJSONArray("cues"),
             cfg.optJSONArray("overlays"),
         )
+        val logoRegions = LogoRegionSpec.parseList(cfg.optJSONArray("logoRegions"))
+
+        if (mediaType != "gif" && loopOpeningFrames.isNotEmpty() && logoRegions.isNotEmpty()) {
+            val cleanedFrames = ArrayList<Bitmap>(loopOpeningFrames.size)
+            for (frame in loopOpeningFrames) {
+                val mutableArgb = frame.copy(Bitmap.Config.ARGB_8888, true)
+                LogoRemovalBitmapHelper.applyInPlace(mutableArgb, logoRegions)
+                val cleaned = mutableArgb.copy(Bitmap.Config.RGB_565, false)
+                mutableArgb.recycle()
+                frame.recycle()
+                if (cleaned != null) cleanedFrames.add(cleaned)
+            }
+            loopOpeningFrames = cleanedFrames
+        }
+
         val overlay = LyricOverlayBitmapRenderer(
             context = context,
             outWidth = outWidth,
             outHeight = outHeight,
             items = renderItems,
             gifRenderer = gifRenderer,
+            logoRegions = logoRegions,
             loopOpeningFrames = loopOpeningFrames,
             loopClipDurationMs = loopClipDurationMs,
             loopFadeMs = loopFadeMs,
@@ -346,9 +362,14 @@ class LyricForgeExporterModule : Module() {
             Presentation.LAYOUT_SCALE_TO_FIT,
         )
         val overlayEffect = OverlayEffect(ImmutableList.of<TextureOverlay>(overlay))
+        val videoEffects = mutableListOf<Effect>(presentation)
+        if (mediaType != "gif" && logoRegions.isNotEmpty()) {
+            videoEffects.add(LogoRemovalGlEffect(logoRegions))
+        }
+        videoEffects.add(overlayEffect)
         val effects = Effects(
             emptyList(),
-            listOf<Effect>(presentation, overlayEffect),
+            videoEffects,
         )
 
         val composition = Composition.Builder(listOf(videoSequence, audioSequence))

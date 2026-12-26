@@ -125,6 +125,25 @@ export const EXPORT_QUALITIES: Record<ExportQualityKey, ExportQualityConfig> = {
 
 export type BackgroundMediaType = 'image' | 'video';
 
+export type LogoRemovalMode = 'delogo' | 'blur';
+
+export interface LogoRegion {
+  id: string;
+  /** Normalized top-left X coordinate (0 to 1) */
+  x: number;
+  /** Normalized top-left Y coordinate (0 to 1) */
+  y: number;
+  /** Normalized width (0.03 to 0.7) */
+  width: number;
+  /** Normalized height (0.03 to 0.7) */
+  height: number;
+  mode: LogoRemovalMode;
+  /** Strength from 10 to 100 (blur radius / delogo edge feather) */
+  strength: number;
+}
+
+export const MAX_LOGO_REGIONS = 6;
+
 export type MediaFitMode = 'cover' | 'contain';
 
 export type VideoTailRepeatMode = 'hold' | 'loop' | 'pingpong';

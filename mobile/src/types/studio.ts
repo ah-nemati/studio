@@ -1,5 +1,19 @@
 export type BackgroundMediaType = 'image' | 'video';
 
+export type LogoRemovalMode = 'delogo' | 'blur';
+
+export interface LogoRegion {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  mode: LogoRemovalMode;
+  strength: number;
+}
+
+export const MAX_LOGO_REGIONS = 6;
+
 export type VideoTailRepeatMode = 'loop' | 'hold';
 
 export type TextDirection = 'auto' | 'rtl' | 'ltr';

@@ -45,6 +45,15 @@ export interface ExportOverlayPayload {
   style: ExportTextStylePayload;
 }
 
+export interface ExportLogoRegionPayload {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  mode: 'delogo' | 'blur';
+  strength: number;
+}
+
 export interface ExportRequestPayload {
   audioUri: string;
   audioStartMs: number;
@@ -60,6 +69,7 @@ export interface ExportRequestPayload {
   fileName: string;
   cues: ExportCuePayload[];
   overlays: ExportOverlayPayload[];
+  logoRegions?: ExportLogoRegionPayload[];
 }
 
 export interface ExportResultPayload {

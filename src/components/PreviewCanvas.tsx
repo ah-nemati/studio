@@ -4,6 +4,7 @@ import type {
   BackgroundConfig,
   BoxBounds,
   BoxPosition,
+  LogoRegion,
   SubtitleCue,
   TextDirection,
   TextOverlay,
@@ -12,6 +13,7 @@ import type {
 } from '../types/studio';
 import { renderStudioFrame, type BackgroundVideoFrame } from '../utils/canvasRenderer';
 import { ensureFontsLoadedForStyles } from '../utils/fontLoader';
+import type { LogoRegionBounds } from '../utils/logoRemover';
 import { getActiveCue } from '../utils/subtitleParser';
 
 interface PreviewCanvasProps {
@@ -34,6 +36,10 @@ interface PreviewCanvasProps {
   originalDirection: TextDirection;
   translationDirection: TextDirection;
   textOverlays: TextOverlay[];
+  logoRegions?: LogoRegion[];
+  activeLogoRegionId?: string | null;
+  onSelectLogoRegion?: (id: string | null) => void;
+  onUpdateLogoRegion?: (id: string, patch: Partial<LogoRegion>) => void;
   positions: TrackPositions;
   onPositionChange: (targetId: string, position: BoxPosition) => void;
   onSelectOverlay?: (overlayId: string) => void;
@@ -65,6 +71,37 @@ function hitTestBounds(
   return null;
 }
 
+function hitTestLogoAction(
+  canvasX: number,
+  canvasY: number,
+  logoBounds: Record<string, LogoRegionBounds>,
+): { id: string; action: 'move' | 'resize' } | null {
+  const keys = Object.keys(logoBounds).reverse();
+  // Test resize handles first so small boxes remain easy to resize
+  for (const key of keys) {
+    const b = logoBounds[key];
+    if (!b) continue;
+    const hitR = Math.max(18, b.handleRadius + 14);
+    const dist = Math.hypot(canvasX - b.handleX, canvasY - b.handleY);
+    if (dist <= hitR) {
+      return { id: key, action: 'resize' };
+    }
+  }
+  for (const key of keys) {
+    const b = logoBounds[key];
+    if (!b) continue;
+    if (
+      canvasX >= b.x - 6 &&
+      canvasX <= b.x + b.width + 6 &&
+      canvasY >= b.y - 6 &&
+      canvasY <= b.y + b.height + 6
+    ) {
+      return { id: key, action: 'move' };
+    }
+  }
+  return null;
+}
+
 export function PreviewCanvas({
   canvasRef,
   outputDims,
@@ -85,6 +122,10 @@ export function PreviewCanvas({
   originalDirection,
   translationDirection,
   textOverlays,
+  logoRegions = [],
+  activeLogoRegionId = null,
+  onSelectLogoRegion,
+  onUpdateLogoRegion,
   positions,
   onPositionChange,
   onSelectOverlay,
@@ -92,7 +133,15 @@ export function PreviewCanvas({
 }: PreviewCanvasProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boundsRef = useRef<Record<string, BoxBounds>>({});
+  const logoBoundsRef = useRef<Record<string, LogoRegionBounds>>({});
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const logoDragRef = useRef<{
+    id: string;
+    action: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    orig: LogoRegion;
+  } | null>(null);
 
   const [displaySize, setDisplaySize] = useState<{ width: number; height: number }>({
     width: 720,
@@ -191,7 +240,7 @@ export function PreviewCanvas({
       return;
     }
 
-    const { bounds } = renderStudioFrame({
+    const { bounds, logoBounds } = renderStudioFrame({
       ctx,
       width: dims.width,
       height: dims.height,
@@ -206,15 +255,18 @@ export function PreviewCanvas({
       originalDirection,
       translationDirection,
       textOverlays,
+      logoRegions,
       positions,
       interactive: {
         hoveredId,
         draggingId,
         showCenterSnapGuide,
+        activeLogoId: activeLogoRegionId,
       },
     });
 
     boundsRef.current = bounds;
+    logoBoundsRef.current = logoBounds;
   }, [
     isExporting,
     isPlaying,
@@ -233,6 +285,8 @@ export function PreviewCanvas({
     originalDirection,
     translationDirection,
     textOverlays,
+    logoRegions,
+    activeLogoRegionId,
     positions,
     hoveredId,
     draggingId,
@@ -269,7 +323,28 @@ export function PreviewCanvas({
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (isExporting) return;
     const { x, y } = toCanvasCoords(event);
-    const hit = hitTestBounds(x, y, boundsRef.current);
+
+    // Check text boxes first if user explicitly clicks a text overlay on top; otherwise check logo regions
+    const textHit = hitTestBounds(x, y, boundsRef.current);
+    const logoHit = hitTestLogoAction(x, y, logoBoundsRef.current);
+
+    if (logoHit && (logoHit.action === 'resize' || !textHit)) {
+      const orig = logoRegions.find((r) => r.id === logoHit.id);
+      if (orig) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        logoDragRef.current = {
+          id: logoHit.id,
+          action: logoHit.action,
+          startX: x,
+          startY: y,
+          orig: { ...orig },
+        };
+        onSelectLogoRegion?.(logoHit.id);
+        return;
+      }
+    }
+
+    const hit = textHit;
     if (!hit) return;
 
     const box = boundsRef.current[hit];
@@ -299,6 +374,28 @@ export function PreviewCanvas({
     if (isExporting) return;
     const { x, y } = toCanvasCoords(event);
 
+    if (logoDragRef.current && onUpdateLogoRegion) {
+      const drag = logoDragRef.current;
+      const dxNorm = (x - drag.startX) / dims.width;
+      const dyNorm = (y - drag.startY) / dims.height;
+      if (drag.action === 'move') {
+        const nextX = Math.max(0, Math.min(1 - drag.orig.width, drag.orig.x + dxNorm));
+        const nextY = Math.max(0, Math.min(1 - drag.orig.height, drag.orig.y + dyNorm));
+        onUpdateLogoRegion(drag.id, {
+          x: Number(nextX.toFixed(4)),
+          y: Number(nextY.toFixed(4)),
+        });
+      } else {
+        const nextW = Math.max(0.04, Math.min(1 - drag.orig.x, drag.orig.width + dxNorm));
+        const nextH = Math.max(0.03, Math.min(1 - drag.orig.y, drag.orig.height + dyNorm));
+        onUpdateLogoRegion(drag.id, {
+          width: Number(nextW.toFixed(4)),
+          height: Number(nextH.toFixed(4)),
+        });
+      }
+      return;
+    }
+
     if (draggingId) {
       const targetCenterX = x - dragOffsetRef.current.dx;
       const targetCenterY = y - dragOffsetRef.current.dy;
@@ -324,6 +421,12 @@ export function PreviewCanvas({
   };
 
   const endDrag = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (logoDragRef.current) {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      logoDragRef.current = null;
+    }
     if (draggingId) {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);

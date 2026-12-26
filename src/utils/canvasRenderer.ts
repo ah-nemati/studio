@@ -1,6 +1,7 @@
 import type {
   BackgroundConfig,
   BoxBounds,
+  LogoRegion,
   SubtitleCue,
   TextDirection,
   TextOverlay,
@@ -8,6 +9,11 @@ import type {
   TrackStyle,
 } from '../types/studio';
 import { getFontMeta, getSafeFontWeight } from '../types/studio';
+import {
+  applyLogoRemovals,
+  drawLogoRegionGuides,
+  type LogoRegionBounds,
+} from './logoRemover';
 import {
   enforcePersianRTL,
   getActiveCue,
@@ -41,17 +47,20 @@ export interface RenderFrameParams {
   originalDirection?: TextDirection;
   translationDirection?: TextDirection;
   textOverlays?: TextOverlay[];
+  logoRegions?: LogoRegion[];
   positions: TrackPositions;
   /** Preview-only interactive state (disabled during video export) */
   interactive?: {
     hoveredId: string | null;
     draggingId: string | null;
     showCenterSnapGuide: boolean;
+    activeLogoId?: string | null;
   };
 }
 
 export interface RenderFrameResult {
   bounds: Record<string, BoxBounds>;
+  logoBounds: Record<string, LogoRegionBounds>;
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -583,6 +592,7 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
     originalDirection = 'auto',
     translationDirection = 'auto',
     textOverlays = [],
+    logoRegions = [],
     positions,
     interactive,
   } = params;
@@ -599,6 +609,11 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
 
   // 1. Background video or image (full-screen cover)
   drawBackground(ctx, width, height, backgroundImage, backgroundVideo, backgroundConfig);
+
+  // 1.5. Logo / watermark removal applied directly on background pixels BEFORE user text
+  if (logoRegions.length > 0) {
+    applyLogoRemovals(ctx, ctx.canvas.width, ctx.canvas.height, logoRegions);
+  }
 
   const bounds: Record<string, BoxBounds> = {};
 
@@ -671,12 +686,24 @@ export function renderStudioFrame(params: RenderFrameParams): RenderFrameResult 
     if (b) bounds[overlay.id] = b;
   }
 
-  // 6. Preview-only center snap alignment guide
-  if (interactive?.showCenterSnapGuide) {
-    drawCenterSnapGuide(ctx, width, height);
+  // 6. Preview-only center snap alignment guide & logo removal handles
+  let logoBounds: Record<string, LogoRegionBounds> = {};
+  if (interactive) {
+    if (logoRegions.length > 0) {
+      logoBounds = drawLogoRegionGuides(
+        ctx,
+        width,
+        height,
+        logoRegions,
+        interactive.activeLogoId ?? null,
+      );
+    }
+    if (interactive.showCenterSnapGuide) {
+      drawCenterSnapGuide(ctx, width, height);
+    }
   }
 
   ctx.restore();
 
-  return { bounds };
+  return { bounds, logoBounds };
 }

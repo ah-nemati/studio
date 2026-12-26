@@ -6,6 +6,7 @@ import type {
   ExportFps,
   ExportProgress,
   ExportQualityKey,
+  LogoRegion,
   SubtitleCue,
   TextDirection,
   TextOverlay,
@@ -61,6 +62,7 @@ export interface VideoExportOptions {
   originalDirection?: TextDirection;
   translationDirection?: TextDirection;
   textOverlays?: TextOverlay[];
+  logoRegions?: LogoRegion[];
   positions: TrackPositions;
   audioFileName: string;
   onProgress: (progress: ExportProgress) => void;
@@ -898,6 +900,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
     originalDirection = 'auto',
     translationDirection = 'auto',
     textOverlays = [],
+    logoRegions = [],
     positions,
     audioFileName,
     onProgress,
@@ -1186,6 +1189,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         originalDirection,
         translationDirection,
         textOverlays,
+        logoRegions,
         positions,
       });
 
@@ -1388,6 +1392,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
         originalDirection,
         translationDirection,
         textOverlays,
+        logoRegions,
         positions,
       });
 
@@ -1487,6 +1492,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
           originalDirection,
           translationDirection,
           textOverlays,
+          logoRegions,
           positions,
         });
         finishRecording();
@@ -1530,6 +1536,7 @@ export function startVideoExport(options: VideoExportOptions): VideoExportContro
           originalDirection,
           translationDirection,
           textOverlays,
+          logoRegions,
           positions,
         });
 

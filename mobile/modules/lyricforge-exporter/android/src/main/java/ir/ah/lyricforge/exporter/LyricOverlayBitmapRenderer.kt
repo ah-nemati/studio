@@ -59,6 +59,7 @@ class LyricOverlayBitmapRenderer(
     private val outHeight: Int,
     private val items: List<RenderItemSpec>,
     private val gifRenderer: GifFrameRenderer?,
+    private val logoRegions: List<LogoRegionSpec>,
     private val loopOpeningFrames: List<Bitmap>,
     private val loopClipDurationMs: Long,
     private val loopFadeMs: Long,
@@ -141,6 +142,9 @@ class LyricOverlayBitmapRenderer(
         if (gifRenderer != null) {
             canvas.drawColor(Color.BLACK)
             gifRenderer.drawInto(canvas, timeMs)
+            if (logoRegions.isNotEmpty()) {
+                LogoRemovalBitmapHelper.applyInPlace(bmp, logoRegions)
+            }
         }
 
         if (loopFrameIdx >= 0 && loopAlpha > 0.01f) {

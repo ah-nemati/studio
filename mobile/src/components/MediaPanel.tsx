@@ -7,11 +7,14 @@ import {
   Text,
   View,
 } from 'react-native';
-import type {
-  BackgroundMediaType,
-  SelectedAudio,
-  SelectedVisualMedia,
-  VideoTailRepeatMode,
+import Slider from '@react-native-community/slider';
+import {
+  MAX_LOGO_REGIONS,
+  type BackgroundMediaType,
+  type LogoRegion,
+  type SelectedAudio,
+  type SelectedVisualMedia,
+  type VideoTailRepeatMode,
 } from '../types/studio';
 import { formatTimeDisplay } from '../utils/subtitleParser';
 
@@ -20,6 +23,8 @@ interface MediaPanelProps {
   media: SelectedVisualMedia | null;
   mediaMode: BackgroundMediaType;
   tailRepeat: VideoTailRepeatMode;
+  logoRegions: LogoRegion[];
+  selectedLogoRegionId: string | null;
   errorMessage: string | null;
   disabled: boolean;
   onPickAudio: () => void;
@@ -28,6 +33,10 @@ interface MediaPanelProps {
   onPickFromFiles: (mode: BackgroundMediaType) => void;
   onRemoveMedia: () => void;
   onTailRepeatChange: (mode: VideoTailRepeatMode) => void;
+  onAddLogoRegion: () => void;
+  onUpdateLogoRegion: (id: string, patch: Partial<LogoRegion>) => void;
+  onDeleteLogoRegion: (id: string) => void;
+  onSelectLogoRegion: (id: string | null) => void;
 }
 
 export function MediaPanel({
@@ -35,6 +44,8 @@ export function MediaPanel({
   media,
   mediaMode,
   tailRepeat,
+  logoRegions,
+  selectedLogoRegionId,
   errorMessage,
   disabled,
   onPickAudio,
@@ -43,6 +54,10 @@ export function MediaPanel({
   onPickFromFiles,
   onRemoveMedia,
   onTailRepeatChange,
+  onAddLogoRegion,
+  onUpdateLogoRegion,
+  onDeleteLogoRegion,
+  onSelectLogoRegion,
 }: MediaPanelProps) {
   return (
     <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
@@ -182,6 +197,108 @@ export function MediaPanel({
           </View>
         ) : null}
       </View>
+
+      {/* Step 3: Optional Logo / Watermark Removal */}
+      <View style={styles.card}>
+        <View style={styles.logoHeaderRow}>
+          <View style={styles.stepHeader}>
+            <View style={[styles.stepBadge, styles.stepBadgeRose]}>
+              <Text style={styles.stepBadgeText}>۳</Text>
+            </View>
+            <Text style={styles.stepTitle}>حذف لوگو از ویدیو/عکس</Text>
+          </View>
+          <Pressable
+            onPress={onAddLogoRegion}
+            disabled={disabled || logoRegions.length >= MAX_LOGO_REGIONS}
+            style={[
+              styles.addLogoBtn,
+              (disabled || logoRegions.length >= MAX_LOGO_REGIONS) && styles.btnDisabled,
+            ]}
+          >
+            <Text style={styles.addLogoText}>+ کادر جدید</Text>
+          </Pressable>
+        </View>
+
+        {logoRegions.length === 0 ? (
+          <Text style={styles.formatHint}>
+            کادر را روی لوگوی ویدیو بکشید تا در خروجی MP4 محو یا تار شود.
+          </Text>
+        ) : (
+          <View style={styles.logoList}>
+            {logoRegions.map((region, idx) => {
+              const selected = region.id === selectedLogoRegionId;
+              return (
+                <Pressable
+                  key={region.id}
+                  onPress={() => onSelectLogoRegion(region.id)}
+                  style={[styles.logoCard, selected && styles.logoCardSelected]}
+                >
+                  <View style={styles.logoCardTop}>
+                    <Text style={styles.mediaName}>کادر لوگو {idx + 1}</Text>
+                    <Pressable
+                      onPress={() => onDeleteLogoRegion(region.id)}
+                      disabled={disabled}
+                      style={styles.removeBtn}
+                    >
+                      <Text style={styles.removeText}>حذف</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.segment}>
+                    <Pressable
+                      onPress={() => onUpdateLogoRegion(region.id, { mode: 'delogo' })}
+                      style={[styles.segBtn, region.mode === 'delogo' && styles.segBtnActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.segText,
+                          region.mode === 'delogo' && styles.segTextActive,
+                        ]}
+                      >
+                        محو همرنگ
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => onUpdateLogoRegion(region.id, { mode: 'blur' })}
+                      style={[styles.segBtn, region.mode === 'blur' && styles.segBtnActiveAmber]}
+                    >
+                      <Text
+                        style={[
+                          styles.segText,
+                          region.mode === 'blur' && styles.segTextActive,
+                        ]}
+                      >
+                        تار کردن
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.strengthRow}>
+                    <Text style={styles.repeatLabel}>شدت</Text>
+                    <Text style={styles.strengthVal}>{Math.round(region.strength)}%</Text>
+                  </View>
+                  <Slider
+                    minimumValue={15}
+                    maximumValue={100}
+                    step={5}
+                    value={region.strength}
+                    disabled={disabled}
+                    onValueChange={(v) =>
+                      onUpdateLogoRegion(region.id, { strength: Math.round(v) })
+                    }
+                    minimumTrackTintColor={region.mode === 'blur' ? '#fbbf24' : '#38bdf8'}
+                    maximumTrackTintColor="#27272a"
+                    thumbTintColor={region.mode === 'blur' ? '#fbbf24' : '#38bdf8'}
+                  />
+                </Pressable>
+              );
+            })}
+            <Text style={styles.formatHint}>
+              دایره گوشه کادر روی پیش‌نمایش را بکشید؛ حذف واقعی روی خروجی MP4 اعمال می‌شود.
+            </Text>
+          </View>
+        )}
+      </View>
     </ScrollView>
   );
 }
@@ -228,6 +345,64 @@ const styles = StyleSheet.create({
   },
   stepBadgeAmber: {
     backgroundColor: '#fbbf24',
+  },
+  stepBadgeRose: {
+    backgroundColor: '#fb7185',
+  },
+  logoHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  addLogoBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: 'rgba(56,189,248,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.45)',
+  },
+  addLogoText: {
+    fontFamily: 'Vazirmatn-Bold',
+    fontSize: 11,
+    color: '#bae6fd',
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
+  logoList: {
+    gap: 8,
+  },
+  logoCard: {
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 12,
+    padding: 10,
+    gap: 6,
+  },
+  logoCardSelected: {
+    borderColor: '#38bdf8',
+    backgroundColor: 'rgba(56,189,248,0.06)',
+  },
+  logoCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  segBtnActiveAmber: {
+    backgroundColor: '#fbbf24',
+  },
+  strengthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  strengthVal: {
+    fontFamily: 'Vazirmatn-Bold',
+    fontSize: 11,
+    color: '#7dd3fc',
   },
   stepBadgeText: {
     fontFamily: 'Vazirmatn-Bold',

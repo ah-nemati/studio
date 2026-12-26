@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Check,
   Download,
+  Eraser,
   Film,
   Image as ImageIcon,
   Loader2,
@@ -17,13 +18,14 @@ import {
 import type {
   BackgroundMediaType,
   FontCategory,
+  LogoRegion,
   MediaFileInfo,
   TextOverlay,
   TrackStyle,
   VideoSource,
   VideoTailRepeatMode,
 } from '../types/studio';
-import { FONT_OPTIONS } from '../types/studio';
+import { FONT_OPTIONS, MAX_LOGO_REGIONS } from '../types/studio';
 import {
   AUDIO_ACCEPT,
   IMAGE_ACCEPT,
@@ -71,6 +73,12 @@ interface SidebarControlsProps {
   onOriginalStyleChange: (patch: Partial<TrackStyle>) => void;
   onTranslationStyleChange: (patch: Partial<TrackStyle>) => void;
   onUpdateOverlayStyle: (id: string, patch: Partial<TrackStyle>) => void;
+  logoRegions: LogoRegion[];
+  selectedLogoRegionId: string | null;
+  onAddLogoRegion: () => void;
+  onUpdateLogoRegion: (id: string, patch: Partial<LogoRegion>) => void;
+  onDeleteLogoRegion: (id: string) => void;
+  onSelectLogoRegion: (id: string | null) => void;
   disabled: boolean;
 }
 
@@ -114,6 +122,12 @@ export function SidebarControls({
   onOriginalStyleChange,
   onTranslationStyleChange,
   onUpdateOverlayStyle,
+  logoRegions,
+  selectedLogoRegionId,
+  onAddLogoRegion,
+  onUpdateLogoRegion,
+  onDeleteLogoRegion,
+  onSelectLogoRegion,
   disabled,
 }: SidebarControlsProps) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -531,6 +545,119 @@ export function SidebarControls({
                   <span>{imageError}</span>
                 </div>
               )}
+            </div>
+          )}
+        </section>
+
+        {/* 3. Logo / Watermark Removal */}
+        <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-500/20 text-rose-300">
+                <Eraser className="h-3.5 w-3.5" />
+              </div>
+              <h2 className="text-sm font-bold text-white">حذف لوگو</h2>
+            </div>
+            <button
+              type="button"
+              disabled={disabled || logoRegions.length >= MAX_LOGO_REGIONS}
+              onClick={onAddLogoRegion}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500 hover:text-zinc-950 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>کادر جدید</span>
+            </button>
+          </div>
+
+          {logoRegions.length === 0 ? (
+            <p className="text-[11px] leading-relaxed text-zinc-400">
+              برای پاک کردن لوگوی روی عکس یا ویدیو، یک کادر اضافه کنید و روی تصویر روی لوگو بکشید.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {logoRegions.map((region, idx) => {
+                const isSelected = region.id === selectedLogoRegionId;
+                return (
+                  <div
+                    key={region.id}
+                    onClick={() => onSelectLogoRegion(region.id)}
+                    className={`space-y-2.5 rounded-xl border p-2.5 transition ${
+                      isSelected
+                        ? 'border-sky-400/60 bg-sky-500/[0.06]'
+                        : 'border-white/[0.07] bg-black/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-100">
+                        کادر لوگو {idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteLogoRegion(region.id);
+                        }}
+                        aria-label="حذف کادر لوگو"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/45 p-1">
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => onUpdateLogoRegion(region.id, { mode: 'delogo' })}
+                        className={`min-h-[34px] rounded-md text-[11px] font-semibold transition ${
+                          region.mode === 'delogo'
+                            ? 'bg-sky-500 text-zinc-950'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        محو همرنگ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => onUpdateLogoRegion(region.id, { mode: 'blur' })}
+                        className={`min-h-[34px] rounded-md text-[11px] font-semibold transition ${
+                          region.mode === 'blur'
+                            ? 'bg-amber-400 text-zinc-950'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        تار کردن
+                      </button>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-zinc-400">شدت</span>
+                        <span dir="ltr" className="font-latin-mono text-zinc-200">
+                          {region.strength}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        value={region.strength}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          onUpdateLogoRegion(region.id, { strength: Number(e.target.value) })
+                        }
+                        aria-label="شدت حذف لوگو"
+                        className="studio-slider w-full"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              <p className="text-[10px] text-zinc-500">
+                دایره گوشه کادر روی پیش‌نمایش را بکشید تا اندازه تنظیم شود.
+              </p>
             </div>
           )}
         </section>

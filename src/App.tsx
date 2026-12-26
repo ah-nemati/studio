@@ -23,6 +23,7 @@ import type {
   BoxPosition,
   ExportProgress,
   ExportSettings,
+  LogoRegion,
   MediaFileInfo,
   TextDirection,
   TextOverlay,
@@ -115,6 +116,8 @@ export function App() {
   const [translationDirection] = useState<TextDirection>('auto');
   const [textOverlays, setTextOverlays] = useState<TextOverlay[]>([]);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [logoRegions, setLogoRegions] = useState<LogoRegion[]>([]);
+  const [selectedLogoRegionId, setSelectedLogoRegionId] = useState<string | null>(null);
 
   const [originalStyle, setOriginalStyle] = useState<TrackStyle>(DEFAULT_ORIGINAL_STYLE);
   const [translationStyle, setTranslationStyle] = useState<TrackStyle>(DEFAULT_TRANSLATION_STYLE);
@@ -629,6 +632,7 @@ export function App() {
       originalDirection,
       translationDirection,
       textOverlays,
+      logoRegions,
       positions,
       audioFileName: audioEngine.audioInfo?.name || 'lyric-video',
       onProgress: (nextProgress) => {
@@ -667,6 +671,7 @@ export function App() {
     originalDirection,
     translationDirection,
     textOverlays,
+    logoRegions,
     positions,
   ]);
 
@@ -901,6 +906,32 @@ export function App() {
                   setTranslationStyle((prev) => ({ ...prev, ...patch }))
                 }
                 onUpdateOverlayStyle={handleUpdateOverlayStyle}
+                logoRegions={logoRegions}
+                selectedLogoRegionId={selectedLogoRegionId}
+                onAddLogoRegion={() => {
+                  const id = `logo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+                  setLogoRegions((prev) => [
+                    ...prev,
+                    {
+                      id,
+                      x: Math.max(0.05, 0.72 - prev.length * 0.04),
+                      y: Math.max(0.05, 0.82 - prev.length * 0.04),
+                      width: 0.22,
+                      height: 0.1,
+                      mode: 'delogo',
+                      strength: 75,
+                    },
+                  ]);
+                  setSelectedLogoRegionId(id);
+                }}
+                onUpdateLogoRegion={(id, patch) =>
+                  setLogoRegions((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+                }
+                onDeleteLogoRegion={(id) => {
+                  setLogoRegions((prev) => prev.filter((r) => r.id !== id));
+                  setSelectedLogoRegionId((cur) => (cur === id ? null : cur));
+                }}
+                onSelectLogoRegion={setSelectedLogoRegionId}
                 disabled={isExporting}
               />
             )}
@@ -930,6 +961,12 @@ export function App() {
               originalDirection={originalDirection}
               translationDirection={translationDirection}
               textOverlays={textOverlays}
+              logoRegions={logoRegions}
+              activeLogoRegionId={selectedLogoRegionId}
+              onSelectLogoRegion={setSelectedLogoRegionId}
+              onUpdateLogoRegion={(id, patch) =>
+                setLogoRegions((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+              }
               positions={positions}
               onPositionChange={handlePositionChange}
               onSelectOverlay={setSelectedOverlayId}

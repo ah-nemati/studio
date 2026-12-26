@@ -35,6 +35,7 @@ import {
   getMaxSafeVideoTime,
   type BackgroundMediaType,
   type BoxPosition,
+  type LogoRegion,
   type SelectedAudio,
   type SelectedVisualMedia,
   type TextOverlay,
@@ -96,6 +97,8 @@ function StudioApp() {
 
   const [overlays, setOverlays] = useState<TextOverlay[]>([]);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>('original');
+  const [logoRegions, setLogoRegions] = useState<LogoRegion[]>([]);
+  const [selectedLogoRegionId, setSelectedLogoRegionId] = useState<string | null>(null);
 
   const [secondaryOpacity, setSecondaryOpacity] = useState(0);
 
@@ -579,6 +582,14 @@ function StudioApp() {
         fileName,
         cues: cuePayloads,
         overlays: overlayPayloads,
+        logoRegions: logoRegions.map((r) => ({
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+          mode: r.mode,
+          strength: r.strength,
+        })),
       });
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -612,6 +623,7 @@ function StudioApp() {
     originalStyle,
     translationStyle,
     overlays,
+    logoRegions,
     clipStart,
     clipEnd,
     tailRepeat,
@@ -684,7 +696,13 @@ function StudioApp() {
             translationStyle={translationStyle}
             translationPos={translationPos}
             visibleOverlays={visibleOverlays}
+            logoRegions={logoRegions}
+            selectedLogoRegionId={selectedLogoRegionId}
             selectedLayerId={selectedLayerId}
+            onSelectLogoRegion={setSelectedLogoRegionId}
+            onUpdateLogoRegion={(id, patch) =>
+              setLogoRegions((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+            }
             onSelectLayer={setSelectedLayerId}
             onMoveOriginal={setOriginalPos}
             onMoveTranslation={setTranslationPos}
@@ -720,6 +738,8 @@ function StudioApp() {
               media={media}
               mediaMode={mediaMode}
               tailRepeat={tailRepeat}
+              logoRegions={logoRegions}
+              selectedLogoRegionId={selectedLogoRegionId}
               errorMessage={mediaError}
               disabled={isExporting}
               onPickAudio={handlePickAudio}
@@ -728,6 +748,30 @@ function StudioApp() {
               onPickFromFiles={handlePickFromFiles}
               onRemoveMedia={() => setMedia(null)}
               onTailRepeatChange={setTailRepeat}
+              onAddLogoRegion={() => {
+                const id = `logo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+                setLogoRegions((prev) => [
+                  ...prev,
+                  {
+                    id,
+                    x: Math.max(0.05, 0.72 - prev.length * 0.04),
+                    y: Math.max(0.05, 0.82 - prev.length * 0.04),
+                    width: 0.22,
+                    height: 0.1,
+                    mode: 'delogo',
+                    strength: 75,
+                  },
+                ]);
+                setSelectedLogoRegionId(id);
+              }}
+              onUpdateLogoRegion={(id, patch) =>
+                setLogoRegions((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+              }
+              onDeleteLogoRegion={(id) => {
+                setLogoRegions((prev) => prev.filter((r) => r.id !== id));
+                setSelectedLogoRegionId((cur) => (cur === id ? null : cur));
+              }}
+              onSelectLogoRegion={setSelectedLogoRegionId}
             />
           ) : activeTab === 'text' ? (
             <TextPanel
